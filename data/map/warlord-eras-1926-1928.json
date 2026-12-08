@@ -1,0 +1,677 @@
+{
+  "title": "1926–1928 北伐战争与军阀割据格局演变",
+  "factions": [
+    {
+      "id": "kmt",
+      "name": "国民政府 · 北伐军",
+      "shortName": "国民政府",
+      "leader": "蒋中正 · 国民革命军",
+      "color": "#1B52A4",
+      "stroke": "#0D2F66",
+      "desc": "以广州为基地誓师北伐，1926年底迁都武汉，1927年宁汉分裂后指南京国民政府，最终完成形式统一。"
+    },
+    {
+      "id": "kmt_wuhan",
+      "name": "武汉国民政府",
+      "shortName": "武汉国府",
+      "leader": "汪精卫 · 唐生智",
+      "color": "#5590D6",
+      "stroke": "#275791",
+      "desc": "1927年4月宁汉分裂期间辖两湖、江西，后于同年9月宁汉合流。"
+    },
+    {
+      "id": "guomin",
+      "name": "西北军 · 国民联军（冯玉祥）",
+      "shortName": "西北军(冯玉祥)",
+      "legendNote": "响应北伐",
+      "leader": "冯玉祥 · 于右任",
+      "color": "#4B7B9C",
+      "stroke": "#294C66",
+      "desc": "原出直系后另立国民军（西北军）；1926年9月五原誓师全军加入国民党并响应北伐，南下解西安之围、出潼关入豫与北伐军南北呼应，但1926年底军政仍独立，1927年5月正式编为国民革命军第二集团军。"
+    },
+    {
+      "id": "ccp",
+      "name": "中国共产党 · 工农革命根据地",
+      "shortName": "红军根据地",
+      "legendNote": "工农割据",
+      "leader": "毛泽东 · 朱德 · 彭湃 · 方志敏 · 贺龙等",
+      "color": "#C81E25",
+      "stroke": "#7A0D13",
+      "pattern": "ccp",
+      "desc": "1927年国共分裂后，中共发动南昌起义、秋收起义、黄麻起义、海陆丰起义等武装反抗，转向湘赣、鄂豫、赣东北等省际山区建立工农武装割据根据地（叠绘于省界之上，体现「农村包围城市」格局）。"
+    },
+    {
+      "id": "fengtian",
+      "name": "奉系 · 安国军（含直鲁联军）",
+      "shortName": "奉系(张作霖)",
+      "leader": "张作霖 · 张学良 · 张宗昌",
+      "color": "#9E633A",
+      "stroke": "#663B1D",
+      "desc": "以张作霖奉系为核心、联合张宗昌直鲁联军盘踞东北与京津直鲁；1926年12月联合五省联军等组建安国军抵御北伐，1928年底东北易帜。"
+    },
+    {
+      "id": "sun",
+      "name": "新直系 · 五省联军（孙传芳）",
+      "shortName": "新直系(孙传芳)",
+      "leader": "孙传芳",
+      "color": "#5E8055",
+      "stroke": "#385032",
+      "desc": "出身直系而独立割据东南苏、浙、皖、赣、闽五省，史称「新直系」；与吴佩孚各有主张，1926年冬失江西、福建后退守苏浙皖并加入安国军。"
+    },
+    {
+      "id": "zhili",
+      "name": "直系（吴佩孚）",
+      "shortName": "直系(吴佩孚)",
+      "leader": "吴佩孚",
+      "color": "#C9A246",
+      "stroke": "#856822",
+      "desc": "北洋老牌直系主力，原控两湖河南；汀泗桥、武昌败后势力萎缩至豫西及秦东一带，1927年初逐步瓦解。"
+    },
+    {
+      "id": "shanxi",
+      "name": "晋系（阎锡山）",
+      "shortName": "晋系(阎锡山)",
+      "leader": "阎锡山",
+      "color": "#7B6282",
+      "stroke": "#4C3A52",
+      "desc": "长期保境安民据守山西，1927年6月易帜归附国民政府，参与最后阶段克复京津。"
+    },
+    {
+      "id": "southwest",
+      "name": "川滇黔地方系（西南军阀）",
+      "shortName": "川滇黔系",
+      "leader": "刘湘 · 唐继尧等",
+      "color": "#9B8B74",
+      "stroke": "#665A48",
+      "desc": "包含川系、滇系、黔系等西南各省地方军政势力，初期各自割据自保，随北伐大势陆续易帜归附。"
+    },
+    {
+      "id": "border",
+      "name": "边疆地方（新·藏）",
+      "shortName": "新藏边疆",
+      "leader": "杨增新等 / 地方政教",
+      "color": "#CFC5B2",
+      "stroke": "#8F8470",
+      "desc": "新疆、西藏等边疆地区，维持相对独立的军政或地方治理格局。"
+    },
+    {
+      "id": "occupied",
+      "name": "日据台湾 / 英葡租界",
+      "shortName": "日据/租界",
+      "leader": "殖民当局",
+      "color": "#B8B0A4",
+      "stroke": "#7A7368",
+      "pattern": "hatch",
+      "desc": "台湾自1895年起为日本殖民统治；香港、澳门分处英、葡管治之下。"
+    }
+  ],
+  "stages": [
+    {
+      "id": "1926-07-09",
+      "date": "1926-07-09",
+      "minguo": "民国15年7月",
+      "title": "北伐誓师前夜 · 群雄割据",
+      "turningPoint": "国民革命军广州誓师",
+      "summary": "北伐启幕之际，全国呈南北多强并立：广州国民政府仅控两广及琼崖；吴佩孚直系扼两湖与河南；孙传芳五省联军雄踞东南五省；张作霖奉系暨直鲁联军控制东北、京津、直隶及山东。",
+      "changedProvinces": [],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt",
+        "420000": "zhili", "430000": "zhili", "410000": "zhili", "610000": "zhili",
+        "320000": "sun", "310000": "sun", "330000": "sun", "340000": "sun", "350000": "sun", "360000": "sun",
+        "110000": "fengtian", "120000": "fengtian", "130000": "fengtian", "150000": "fengtian", "210000": "fengtian", "220000": "fengtian", "230000": "fengtian", "370000": "fengtian",
+        "140000": "shanxi",
+        "620000": "guomin", "630000": "guomin", "640000": "guomin",
+        "500000": "southwest", "510000": "southwest", "520000": "southwest", "530000": "southwest",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "frontlines": [
+        { "label": "北伐出师湘南", "from": [113.26, 23.13], "to": [112.94, 28.23], "faction": "kmt" },
+        { "label": "东路军备战闽粤界", "from": [116.68, 23.35], "to": [118.08, 24.48], "faction": "kmt" }
+      ],
+      "milestones": [
+        { "title": "国民革命军在广州东校场誓师北伐", "place": "广州", "lonLat": [113.26, 23.13], "category": "军事", "faction": "kmt", "summary": "蒋中正就职国民革命军总司令，分兵向湖南、江西进发。" },
+        { "title": "吴佩孚直系主力布防两湖咽喉", "place": "武昌", "lonLat": [114.31, 30.55], "category": "军事", "faction": "zhili", "summary": "直系依托武汉及岳阳防线，企图阻遏北伐军北上。" },
+        { "title": "孙传芳坐镇南京观望东南", "place": "南京", "lonLat": [118.78, 32.06], "category": "时政", "faction": "sun", "summary": "五省联军宣称保境安民，保持东南五省独立格局。" }
+      ]
+    },
+    {
+      "id": "1926-11-29",
+      "date": "1926-11-29",
+      "minguo": "民国15年11月下旬",
+      "title": "两湖江西易手 · 津门酝酿安国军",
+      "turningPoint": "克复武昌、九江、南昌",
+      "summary": "北伐军相继攻克武汉三镇与南昌，吴佩孚主力溃退河南、陕东；孙传芳丧失江西，东南震动并急赴天津与张作霖、张宗昌、阎锡山代表共商联合抗南。",
+      "changedProvinces": [
+        { "adcode": "430000", "name": "湖南", "from": "zhili", "to": "kmt", "note": "北伐军全定湘境" },
+        { "adcode": "420000", "name": "湖北", "from": "zhili", "to": "kmt", "note": "武昌克复，国民政府筹备北迁" },
+        { "adcode": "360000", "name": "江西", "from": "sun", "to": "kmt", "note": "九江、南昌易手，孙部东撤" }
+      ],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt", "430000": "kmt", "420000": "kmt", "360000": "kmt",
+        "410000": "zhili", "610000": "zhili",
+        "320000": "sun", "310000": "sun", "330000": "sun", "340000": "sun", "350000": "sun",
+        "110000": "fengtian", "120000": "fengtian", "130000": "fengtian", "150000": "fengtian", "210000": "fengtian", "220000": "fengtian", "230000": "fengtian", "370000": "fengtian",
+        "140000": "shanxi",
+        "620000": "guomin", "630000": "guomin", "640000": "guomin",
+        "500000": "southwest", "510000": "southwest", "520000": "southwest", "530000": "southwest",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "frontlines": [
+        { "label": "孙传芳北上赴津求援", "from": [118.78, 32.06], "to": [117.2, 39.12], "faction": "sun" },
+        { "label": "粤军东路入闽", "from": [116.68, 23.35], "to": [119.3, 26.08], "faction": "kmt" },
+        { "label": "西北军驰援西安", "from": [106.27, 38.47], "to": [108.95, 34.26], "faction": "guomin" }
+      ],
+      "milestones": [
+        { "title": "津门蔡园会议：北方军阀联合酝酿安国军", "place": "天津", "lonLat": [117.2, 39.12], "category": "时政", "faction": "fengtian", "summary": "张作霖、张宗昌与孙传芳代表齐聚天津，筹组统一指挥机构。" },
+        { "title": "北伐军进驻武汉并筹整政务财政", "place": "汉口", "lonLat": [114.3, 30.58], "category": "时政", "faction": "kmt", "summary": "长江中游重心由广州转向武汉。" },
+        { "title": "浙赣边境战况胶着、刘镇华围攻西安", "place": "西安", "lonLat": [108.95, 34.26], "category": "军事", "faction": "zhili", "summary": "西北军自咸阳外围出击，陕豫边境战事吃紧。" }
+      ]
+    },
+    {
+      "id": "1926-12-05",
+      "date": "1926-12-05",
+      "minguo": "民国15年12月上旬",
+      "title": "安国军成立 · 西安解围与福州易手",
+      "turningPoint": "张作霖就任安国军总司令 · 何应钦入福州",
+      "summary": "张作霖在津就任安国军总司令，张宗昌率鲁军沿津浦线南下入苏；与此同时国民政府迁都武昌，何应钦东路军攻克福州，冯玉祥西北军解西安之围并向潼关推进。",
+      "changedProvinces": [
+        { "adcode": "350000", "name": "福建", "from": "sun", "to": "kmt", "note": "周荫人败退延平，何应钦入福州" },
+        { "adcode": "610000", "name": "陕西", "from": "zhili", "to": "guomin", "note": "刘镇华退守潼关，国民军进驻西安" }
+      ],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt", "430000": "kmt", "420000": "kmt", "360000": "kmt", "350000": "kmt",
+        "410000": "zhili",
+        "320000": "sun", "310000": "sun", "330000": "sun", "340000": "sun",
+        "110000": "fengtian", "120000": "fengtian", "130000": "fengtian", "150000": "fengtian", "210000": "fengtian", "220000": "fengtian", "230000": "fengtian", "370000": "fengtian",
+        "140000": "shanxi",
+        "610000": "guomin", "620000": "guomin", "630000": "guomin", "640000": "guomin",
+        "500000": "southwest", "510000": "southwest", "520000": "southwest", "530000": "southwest",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "frontlines": [
+        { "label": "国民政府北迁武昌", "from": [113.26, 23.13], "to": [114.31, 30.55], "faction": "kmt" },
+        { "label": "鲁军沿津浦线南下援苏", "from": [117.0, 36.67], "to": [118.72, 32.11], "faction": "fengtian" },
+        { "label": "西北军东出潼关", "from": [108.95, 34.26], "to": [110.29, 34.61], "faction": "guomin" }
+      ],
+      "milestones": [
+        { "title": "张作霖就任安国军总司令，孙传芳、张宗昌任副", "place": "天津", "lonLat": [117.2, 39.12], "category": "军事", "faction": "fengtian", "summary": "奉鲁联军与五省联军结成北方军事同盟，谋划三路南下。" },
+        { "title": "何应钦率东路军入驻福州", "place": "福州", "lonLat": [119.3, 26.08], "category": "军事", "faction": "kmt", "summary": "闽省大局底定，孙传芳东南防线再失一省。" },
+        { "title": "西北军进驻西安，刘镇华溃退潼关", "place": "西安", "lonLat": [108.95, 34.26], "category": "军事", "faction": "guomin", "summary": "西北军打通入豫通道，牵制北方主力。" }
+      ]
+    },
+    {
+      "id": "1927-03-24",
+      "date": "1927-03-24",
+      "minguo": "民国16年3月",
+      "title": "攻克沪宁 · 东南版图易主",
+      "turningPoint": "上海三次武装起义 · 北伐军克南京",
+      "summary": "北伐军东路连克杭州、上海、南京，皖军陈调元等易帜响应，孙传芳残部北撤苏北与鲁境；同期奉军大举南下入豫取代已瓦解的吴佩孚直系。",
+      "changedProvinces": [
+        { "adcode": "330000", "name": "浙江", "from": "sun", "to": "kmt", "note": "杭州易手，浙军响应北伐" },
+        { "adcode": "340000", "name": "安徽", "from": "sun", "to": "kmt", "note": "陈调元部归附国民革命军" },
+        { "adcode": "320000", "name": "江苏", "from": "sun", "to": "kmt", "note": "克复镇江、南京，江淮易帜" },
+        { "adcode": "310000", "name": "上海", "from": "sun", "to": "kmt", "note": "上海工人起义与北伐军会师" },
+        { "adcode": "410000", "name": "河南", "from": "zhili", "to": "fengtian", "note": "吴佩孚退川，奉军南下进占中原" },
+        { "adcode": "500000", "name": "川东", "from": "southwest", "to": "kmt", "note": "刘湘等川将通电归附国民政府" },
+        { "adcode": "510000", "name": "四川", "from": "southwest", "to": "kmt", "note": "川省各军相继易帜" },
+        { "adcode": "520000", "name": "贵州", "from": "southwest", "to": "kmt", "note": "黔军响应北伐编入国民革命军" }
+      ],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt", "430000": "kmt", "420000": "kmt", "360000": "kmt", "350000": "kmt",
+        "330000": "kmt", "340000": "kmt", "320000": "kmt", "310000": "kmt", "500000": "kmt", "510000": "kmt", "520000": "kmt",
+        "110000": "fengtian", "120000": "fengtian", "130000": "fengtian", "150000": "fengtian", "210000": "fengtian", "220000": "fengtian", "230000": "fengtian", "370000": "fengtian", "410000": "fengtian",
+        "140000": "shanxi",
+        "610000": "guomin", "620000": "guomin", "630000": "guomin", "640000": "guomin",
+        "530000": "southwest",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "frontlines": [
+        { "label": "东路军沿沪杭线克上海南京", "from": [120.15, 30.28], "to": [118.78, 32.06], "faction": "kmt" },
+        { "label": "奉军沿京汉线南下入豫", "from": [116.4, 39.9], "to": [113.66, 34.76], "faction": "fengtian" }
+      ],
+      "milestones": [
+        { "title": "北伐军进占上海、南京", "place": "南京", "lonLat": [118.78, 32.06], "category": "军事", "faction": "kmt", "summary": "孙传芳五省联军长江防线全面崩溃，退守苏北鲁南。" },
+        { "title": "奉军入豫替代吴佩孚", "place": "郑州", "lonLat": [113.66, 34.76], "category": "军事", "faction": "fengtian", "summary": "直系作为独立大派系基本退出历史舞台。" }
+      ]
+    },
+    {
+      "id": "1927-04-18",
+      "date": "1927-04-18",
+      "minguo": "民国16年4–6月",
+      "title": "宁汉分裂 · 各自北伐",
+      "turningPoint": "南京国民政府成立 · 冯玉祥入豫",
+      "summary": "蒋中正在南京另立国民政府，与武汉国民政府分庭抗礼，形成宁汉对峙；冯玉祥西北军由潼关大举东出克复郑州，并与宁汉双方会商，阎锡山6月在晋易帜。",
+      "changedProvinces": [
+        { "adcode": "420000", "name": "湖北", "from": "kmt", "to": "kmt_wuhan", "note": "武汉国民政府大本营" },
+        { "adcode": "430000", "name": "湖南", "from": "kmt", "to": "kmt_wuhan", "note": "唐生智等部隶属武汉" },
+        { "adcode": "360000", "name": "江西", "from": "kmt", "to": "kmt_wuhan", "note": "朱培德等部一度居宁汉之间归汉" },
+        { "adcode": "410000", "name": "河南", "from": "fengtian", "to": "guomin", "note": "西北军东出洛阳郑州，奉军北撤" }
+      ],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt", "350000": "kmt", "330000": "kmt", "340000": "kmt", "320000": "kmt", "310000": "kmt", "500000": "kmt", "510000": "kmt", "520000": "kmt",
+        "420000": "kmt_wuhan", "430000": "kmt_wuhan", "360000": "kmt_wuhan",
+        "410000": "guomin", "610000": "guomin", "620000": "guomin", "630000": "guomin", "640000": "guomin",
+        "110000": "fengtian", "120000": "fengtian", "130000": "fengtian", "150000": "fengtian", "210000": "fengtian", "220000": "fengtian", "230000": "fengtian", "370000": "fengtian",
+        "140000": "shanxi",
+        "530000": "southwest",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "frontlines": [
+        { "label": "西北军东出陇海线克郑州", "from": [110.29, 34.61], "to": [113.66, 34.76], "faction": "guomin" },
+        { "label": "宁方北伐进逼徐州", "from": [118.78, 32.06], "to": [117.18, 34.26], "faction": "kmt" }
+      ],
+      "milestones": [
+        { "title": "南京国民政府成立，宁汉分裂", "place": "南京", "lonLat": [118.78, 32.06], "category": "时政", "faction": "kmt", "summary": "长江流域出现南京、武汉两个国民政府。" },
+        { "title": "冯玉祥在郑州、徐州先后与汉宁会谈", "place": "郑州", "lonLat": [113.66, 34.76], "category": "时政", "faction": "guomin", "summary": "西北军掌控河南，成为左右北方战局关键力量。" }
+      ]
+    },
+    {
+      "id": "1927-09-15",
+      "date": "1927-09-15",
+      "minguo": "民国16年9月",
+      "title": "宁汉合流 · 龙潭大战定江南",
+      "turningPoint": "龙潭战役击退孙传芳 · 宁汉合流",
+      "summary": "8月下旬孙传芳孤注一掷渡江反攻，在南京龙潭遭重创败退；9月宁汉实现合流，两湖江西复归统一国民政府，云南龙云等亦通电归附。",
+      "changedProvinces": [
+        { "adcode": "420000", "name": "湖北", "from": "kmt_wuhan", "to": "kmt", "note": "宁汉合流归并于南京国民政府" },
+        { "adcode": "430000", "name": "湖南", "from": "kmt_wuhan", "to": "kmt", "note": "宁汉合流" },
+        { "adcode": "360000", "name": "江西", "from": "kmt_wuhan", "to": "kmt", "note": "宁汉合流" },
+        { "adcode": "530000", "name": "云南", "from": "southwest", "to": "kmt", "note": "滇省易帜归附国民政府" }
+      ],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt", "430000": "kmt", "420000": "kmt", "360000": "kmt", "350000": "kmt",
+        "330000": "kmt", "340000": "kmt", "320000": "kmt", "310000": "kmt", "500000": "kmt", "510000": "kmt", "520000": "kmt", "530000": "kmt",
+        "410000": "guomin", "610000": "guomin", "620000": "guomin", "630000": "guomin", "640000": "guomin",
+        "140000": "shanxi",
+        "110000": "fengtian", "120000": "fengtian", "130000": "fengtian", "150000": "fengtian", "210000": "fengtian", "220000": "fengtian", "230000": "fengtian", "370000": "fengtian",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "frontlines": [
+        { "label": "龙潭战役击溃孙部渡江反攻", "from": [119.05, 32.18], "to": [119.45, 32.39], "faction": "kmt" }
+      ],
+      "milestones": [
+        { "title": "龙潭大捷奠定江南政局", "place": "南京", "lonLat": [119.05, 32.18], "category": "军事", "faction": "kmt", "summary": "孙传芳主力精锐损失殆尽，江南转危为安。" },
+        { "title": "宁汉合流，国民政府完成内部整合", "place": "武汉", "lonLat": [114.3, 30.58], "category": "时政", "faction": "kmt", "summary": "为来年四大集团军二次北伐扫清障碍。" }
+      ]
+    },
+    {
+      "id": "1927-11-21",
+      "date": "1927-11-21",
+      "minguo": "民国16年8–12月",
+      "title": "工农武装割据初兴 · 井冈山与海陆丰",
+      "turningPoint": "南昌/秋收起义转向农村 · 井冈山与海陆丰苏维埃建立",
+      "summary": "宁汉先后分共后，中共发动南昌起义、秋收起义、黄麻起义与海陆丰起义并转向省际山区：10月毛泽东进驻井冈山开创首个农村革命根据地，11月彭湃建立中国首个县级苏维埃政权。省城仍归国民政府，山区渐成武装割据星火。",
+      "changedProvinces": [],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt", "430000": "kmt", "420000": "kmt", "360000": "kmt", "350000": "kmt",
+        "330000": "kmt", "340000": "kmt", "320000": "kmt", "310000": "kmt", "500000": "kmt", "510000": "kmt", "520000": "kmt", "530000": "kmt",
+        "410000": "guomin", "610000": "guomin", "620000": "guomin", "630000": "guomin", "640000": "guomin",
+        "140000": "shanxi",
+        "110000": "fengtian", "120000": "fengtian", "130000": "fengtian", "150000": "fengtian", "210000": "fengtian", "220000": "fengtian", "230000": "fengtian", "370000": "fengtian",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "baseAreas": [
+        {
+          "id": "jinggangshan",
+          "geoId": "jinggangshan_1927",
+          "name": "井冈山根据地",
+          "shortLabel": "井冈山",
+          "region": "湘赣边（宁冈·永新·遂川·茶陵）",
+          "faction": "ccp",
+          "established": "1927年10月",
+          "leaders": "毛泽东",
+          "summary": "秋收起义部队经三湾改编后进驻罗霄山脉中段，开创首个农村革命根据地。",
+          "center": [114.17, 26.57],
+          "labelOffset": [-14, 15],
+          "polygon": [[113.62, 26.92], [114.22, 27.08], [114.72, 26.78], [114.65, 26.22], [114.08, 26.02], [113.58, 26.38]]
+        },
+        {
+          "id": "hailufeng",
+          "geoId": "hailufeng",
+          "name": "海陆丰苏维埃",
+          "shortLabel": "海陆丰",
+          "region": "粤东（海丰·陆丰）",
+          "faction": "ccp",
+          "established": "1927年11月",
+          "leaders": "彭湃",
+          "summary": "彭湃领导粤东农民暴动并建立中国首个县级苏维埃政权。",
+          "center": [115.50, 23.02],
+          "labelOffset": [18, 10],
+          "polygon": [[115.05, 23.32], [115.62, 23.38], [115.98, 23.12], [115.82, 22.74], [115.22, 22.72], [114.96, 22.98]]
+        },
+        {
+          "id": "eyubian",
+          "geoId": "eyubian_1927",
+          "name": "鄂东北黄麻游击区",
+          "shortLabel": "鄂豫边",
+          "region": "鄂豫边（黄安·麻城）",
+          "faction": "ccp",
+          "established": "1927年11月",
+          "leaders": "潘忠汝 · 吴光浩",
+          "summary": "黄麻起义后转入大别山南麓柴山堡展开游击斗争，奠定鄂豫皖根据地基础。",
+          "center": [114.75, 31.35],
+          "labelOffset": [16, -12],
+          "polygon": [[114.25, 31.65], [114.88, 31.78], [115.32, 31.48], [115.22, 31.02], [114.62, 30.92], [114.20, 31.22]]
+        }
+      ],
+      "frontlines": [
+        { "label": "南昌起义军南下潮汕", "from": [115.89, 28.68], "to": [116.68, 23.35], "faction": "ccp" },
+        { "label": "秋收起义上井冈山", "from": [113.95, 27.95], "to": [114.17, 26.57], "faction": "ccp" }
+      ],
+      "milestones": [
+        { "title": "南昌起义打响武装反抗第一枪，主力南下广东潮汕", "place": "南昌", "lonLat": [115.89, 28.68], "category": "军事", "faction": "ccp", "summary": "1927年8月1日周恩来、贺龙、叶挺、朱德等在南昌起义，随后南撤潮汕。" },
+        { "title": "秋收起义经三湾改编进驻井冈山，创立首个农村革命根据地", "place": "井冈山", "lonLat": [114.17, 26.57], "category": "军事", "faction": "ccp", "summary": "湘赣边界转向「农村包围城市」的工农武装割据。" },
+        { "title": "海陆丰建立中国首个县级苏维埃政权", "place": "海陆丰", "lonLat": [115.50, 23.02], "category": "时政外交", "faction": "ccp", "summary": "1927年11月海丰、陆丰工农兵代表大会成立苏维埃政府。" },
+        { "title": "黄麻起义爆发，开启大别山鄂豫边游击斗争", "place": "黄安", "lonLat": [114.62, 31.28], "category": "军事", "faction": "ccp", "summary": "鄂东农民自卫军攻占黄安县城后转入木兰山、柴山堡开展游击。" }
+      ]
+    },
+    {
+      "id": "1928-05-01",
+      "date": "1928-05-01",
+      "minguo": "民国17年5月",
+      "title": "二次北伐克济南 · 井冈山朱毛会师",
+      "turningPoint": "四大集团军北伐克济南 · 井冈山组建红四军",
+      "summary": "蒋介石、冯玉祥、阎锡山、李宗仁组成第一至四集团军大举北伐，5月1日攻克济南，张宗昌直鲁联军溃退河北；同期南方山区朱德、陈毅率部上井冈山与毛泽东会师，赣东北、鄂豫边、湘鄂边星火渐连。",
+      "changedProvinces": [
+        { "adcode": "370000", "name": "山东", "from": "fengtian", "to": "kmt", "note": "克复济南，直鲁军北溃" }
+      ],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt", "430000": "kmt", "420000": "kmt", "360000": "kmt", "350000": "kmt",
+        "330000": "kmt", "340000": "kmt", "320000": "kmt", "310000": "kmt", "370000": "kmt", "500000": "kmt", "510000": "kmt", "520000": "kmt", "530000": "kmt",
+        "410000": "guomin", "610000": "guomin", "620000": "guomin", "630000": "guomin", "640000": "guomin",
+        "140000": "shanxi",
+        "110000": "fengtian", "120000": "fengtian", "130000": "fengtian", "150000": "fengtian", "210000": "fengtian", "220000": "fengtian", "230000": "fengtian",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "baseAreas": [
+        {
+          "id": "jinggangshan",
+          "geoId": "jinggangshan_1928",
+          "name": "井冈山根据地",
+          "shortLabel": "井冈山",
+          "region": "湘赣边（宁冈·永新·莲花·遂川）",
+          "faction": "ccp",
+          "established": "1927年10月（1928年4月朱毛会师）",
+          "leaders": "毛泽东 · 朱德 · 陈毅",
+          "summary": "朱毛会师合编工农革命军第四军，井冈山根据地进入全盛拓展期。",
+          "center": [114.17, 26.57],
+          "labelOffset": [-14, 15],
+          "polygon": [[113.52, 26.98], [114.25, 27.18], [114.82, 26.85], [114.74, 26.18], [114.05, 25.95], [113.48, 26.35]]
+        },
+        {
+          "id": "gandongbei",
+          "geoId": "gandongbei",
+          "name": "赣东北根据地",
+          "shortLabel": "赣东北",
+          "region": "赣东北（弋阳·横峰·磨盘山）",
+          "faction": "ccp",
+          "established": "1928年1月",
+          "leaders": "方志敏 · 邵式平",
+          "summary": "弋横暴动后在赣东北山区开辟根据地，逐步发展出信江苏维埃。",
+          "center": [117.50, 28.45],
+          "labelOffset": [18, -11],
+          "polygon": [[117.02, 28.72], [117.62, 28.82], [118.02, 28.52], [117.92, 28.12], [117.35, 28.05], [116.98, 28.35]]
+        },
+        {
+          "id": "eyubian",
+          "geoId": "eyubian_1928",
+          "name": "鄂豫边根据地",
+          "shortLabel": "鄂豫边",
+          "region": "鄂豫边（柴山堡·黄安·光山）",
+          "faction": "ccp",
+          "established": "1927年11月",
+          "leaders": "吴光浩 · 戴克敏",
+          "summary": "大别山南麓坚持游击，建立鄂豫边革命委员会与红军部队。",
+          "center": [114.75, 31.35],
+          "labelOffset": [16, -12],
+          "polygon": [[114.25, 31.65], [114.88, 31.78], [115.32, 31.48], [115.22, 31.02], [114.62, 30.92], [114.20, 31.22]]
+        },
+        {
+          "id": "xiangexi",
+          "geoId": "xiangexi",
+          "name": "湘鄂边/洪湖游击区",
+          "shortLabel": "湘鄂西",
+          "region": "湘鄂边（桑植·鹤峰·监利洪湖）",
+          "faction": "ccp",
+          "established": "1928年春",
+          "leaders": "贺龙 · 周逸群",
+          "summary": "贺龙、周逸群分赴湘鄂边与洪湖发动年关暴动及桑植起义。",
+          "center": [113.15, 29.85],
+          "labelOffset": [-20, -11],
+          "polygon": [[112.58, 30.12], [113.28, 30.25], [113.72, 29.95], [113.62, 29.52], [112.95, 29.45], [112.52, 29.75]]
+        }
+      ],
+      "frontlines": [
+        { "label": "第一集团军沿津浦线克济南", "from": [117.18, 34.26], "to": [117.0, 36.67], "faction": "kmt" },
+        { "label": "第二集团军沿京汉线北进", "from": [113.66, 34.76], "to": [114.51, 38.04], "faction": "guomin" },
+        { "label": "第三集团军出娘子关合围京津", "from": [112.55, 37.86], "to": [115.47, 38.87], "faction": "shanxi" },
+        { "label": "朱德陈毅湘南上井冈山", "from": [113.03, 25.77], "to": [114.17, 26.57], "faction": "ccp" }
+      ],
+      "milestones": [
+        { "title": "北伐军克复济南（随后发生济南惨案）", "place": "济南", "lonLat": [117.0, 36.67], "category": "军事", "faction": "kmt", "summary": "津浦北段防线崩溃，奉系全线退守京津。" },
+        { "title": "井冈山朱毛会师，合编工农革命军第四军", "place": "井冈山", "lonLat": [114.17, 26.57], "category": "军事", "faction": "ccp", "summary": "朱德、陈毅率南昌起义余部与湘南农军抵达宁冈，与毛泽东部队会师。" }
+      ]
+    },
+    {
+      "id": "1928-06-08",
+      "date": "1928-06-08",
+      "minguo": "民国17年6月",
+      "title": "克复京津 · 皇姑屯事件",
+      "turningPoint": "张作霖退奉遇袭 · 晋军进驻京津",
+      "summary": "张作霖通电退出北京，6月4日在沈阳皇姑屯遇袭身亡；6月8日第三集团军进驻北京（改称北平），直隶改名河北，奉系退守关外东北三省。",
+      "changedProvinces": [
+        { "adcode": "110000", "name": "京兆(北平)", "from": "fengtian", "to": "shanxi", "note": "奉军撤离，晋军接管改称北平" },
+        { "adcode": "120000", "name": "天津", "from": "fengtian", "to": "shanxi", "note": "克复天津" },
+        { "adcode": "130000", "name": "直隶(河北)", "from": "fengtian", "to": "shanxi", "note": "直隶省改称河北省" },
+        { "adcode": "150000", "name": "察绥热", "from": "fengtian", "to": "shanxi", "note": "察哈尔、绥远纳入晋绥管辖" }
+      ],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt", "430000": "kmt", "420000": "kmt", "360000": "kmt", "350000": "kmt",
+        "330000": "kmt", "340000": "kmt", "320000": "kmt", "310000": "kmt", "370000": "kmt", "500000": "kmt", "510000": "kmt", "520000": "kmt", "530000": "kmt",
+        "410000": "guomin", "610000": "guomin", "620000": "guomin", "630000": "guomin", "640000": "guomin",
+        "140000": "shanxi", "110000": "shanxi", "120000": "shanxi", "130000": "shanxi", "150000": "shanxi",
+        "210000": "fengtian", "220000": "fengtian", "230000": "fengtian",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "baseAreas": [
+        {
+          "id": "jinggangshan",
+          "geoId": "jinggangshan_1928",
+          "name": "井冈山根据地",
+          "shortLabel": "井冈山",
+          "region": "湘赣边（宁冈·永新·莲花·遂川）",
+          "faction": "ccp",
+          "established": "1927年10月（1928年4月朱毛会师）",
+          "leaders": "毛泽东 · 朱德 · 陈毅",
+          "summary": "七溪岭、龙源口大捷后打破湘赣两省敌军「会剿」，根据地巩固扩展。",
+          "center": [114.17, 26.57],
+          "labelOffset": [-14, 15],
+          "polygon": [[113.52, 26.98], [114.25, 27.18], [114.82, 26.85], [114.74, 26.18], [114.05, 25.95], [113.48, 26.35]]
+        },
+        {
+          "id": "gandongbei",
+          "geoId": "gandongbei",
+          "name": "赣东北根据地",
+          "shortLabel": "赣东北",
+          "region": "赣东北（弋阳·横峰·磨盘山）",
+          "faction": "ccp",
+          "established": "1928年1月",
+          "leaders": "方志敏 · 邵式平",
+          "summary": "弋横暴动后在赣东北山区开辟根据地，逐步发展出信江苏维埃。",
+          "center": [117.50, 28.45],
+          "labelOffset": [18, -11],
+          "polygon": [[117.02, 28.72], [117.62, 28.82], [118.02, 28.52], [117.92, 28.12], [117.35, 28.05], [116.98, 28.35]]
+        },
+        {
+          "id": "eyubian",
+          "geoId": "eyubian_1928",
+          "name": "鄂豫边根据地",
+          "shortLabel": "鄂豫边",
+          "region": "鄂豫边（柴山堡·黄安·光山）",
+          "faction": "ccp",
+          "established": "1927年11月",
+          "leaders": "吴光浩 · 戴克敏",
+          "summary": "大别山南麓坚持游击，建立鄂豫边革命委员会与红军部队。",
+          "center": [114.75, 31.35],
+          "labelOffset": [16, -12],
+          "polygon": [[114.25, 31.65], [114.88, 31.78], [115.32, 31.48], [115.22, 31.02], [114.62, 30.92], [114.20, 31.22]]
+        },
+        {
+          "id": "xiangexi",
+          "geoId": "xiangexi",
+          "name": "湘鄂边/洪湖游击区",
+          "shortLabel": "湘鄂西",
+          "region": "湘鄂边（桑植·鹤峰·监利洪湖）",
+          "faction": "ccp",
+          "established": "1928年春",
+          "leaders": "贺龙 · 周逸群",
+          "summary": "贺龙、周逸群分赴湘鄂边与洪湖发动起义，建立工农武装。",
+          "center": [113.15, 29.85],
+          "labelOffset": [-20, -11],
+          "polygon": [[112.58, 30.12], [113.28, 30.25], [113.72, 29.95], [113.62, 29.52], [112.95, 29.45], [112.52, 29.75]]
+        }
+      ],
+      "frontlines": [
+        { "label": "奉军撤出京津退守关外", "from": [116.4, 39.9], "to": [123.43, 41.8], "faction": "fengtian" },
+        { "label": "北伐军进驻北平", "from": [114.51, 38.04], "to": [116.4, 39.9], "faction": "shanxi" }
+      ],
+      "milestones": [
+        { "title": "皇姑屯事件：张作霖专列在沈阳遇炸", "place": "沈阳", "lonLat": [123.43, 41.8], "category": "时政", "faction": "fengtian", "summary": "张学良继掌东北军政，东北与南京开启和平谈判。" },
+        { "title": "北伐军进驻北京并改名北平", "place": "北平", "lonLat": [116.4, 39.9], "category": "军事", "faction": "shanxi", "summary": "持续十六年的北洋政府正式落幕。" }
+      ]
+    },
+    {
+      "id": "1928-12-29",
+      "date": "1928-12-29",
+      "minguo": "民国17年12月",
+      "title": "东北易帜 · 形式统一与南方星火",
+      "turningPoint": "张学良通电易帜 · 青天白日旗遍插关内外",
+      "summary": "张学良排除日本阻挠，通电服从国民政府并改易青天白日满地红旗，民国实现名义上的全国统一；各地方实力派仍保有高度自治，而南方湘赣、湘鄂赣、赣东北、鄂豫边等边界山区已扎根多块工农革命根据地。",
+      "changedProvinces": [
+        { "adcode": "210000", "name": "奉天(辽宁)", "from": "fengtian", "to": "kmt", "note": "东北易帜" },
+        { "adcode": "220000", "name": "吉林", "from": "fengtian", "to": "kmt", "note": "东北易帜" },
+        { "adcode": "230000", "name": "黑龙江", "from": "fengtian", "to": "kmt", "note": "东北易帜" },
+        { "adcode": "110000", "name": "北平", "from": "shanxi", "to": "kmt", "note": "归属国民政府中央" },
+        { "adcode": "120000", "name": "天津", "from": "shanxi", "to": "kmt", "note": "归属国民政府中央" },
+        { "adcode": "130000", "name": "河北", "from": "shanxi", "to": "kmt", "note": "归属国民政府" },
+        { "adcode": "140000", "name": "山西", "from": "shanxi", "to": "kmt", "note": "晋绥军纳入国民革命军编练序列" },
+        { "adcode": "150000", "name": "察绥热", "from": "shanxi", "to": "kmt", "note": "热河察哈尔绥远归附" },
+        { "adcode": "410000", "name": "河南", "from": "guomin", "to": "kmt", "note": "西北军纳入国民政府编练序列" },
+        { "adcode": "610000", "name": "陕西", "from": "guomin", "to": "kmt", "note": "易帜归附" },
+        { "adcode": "620000", "name": "甘肃", "from": "guomin", "to": "kmt", "note": "易帜归附" },
+        { "adcode": "630000", "name": "青海", "from": "guomin", "to": "kmt", "note": "易帜归附" },
+        { "adcode": "640000", "name": "宁夏", "from": "guomin", "to": "kmt", "note": "易帜归附" }
+      ],
+      "territory": {
+        "440000": "kmt", "450000": "kmt", "460000": "kmt", "430000": "kmt", "420000": "kmt", "360000": "kmt", "350000": "kmt",
+        "330000": "kmt", "340000": "kmt", "320000": "kmt", "310000": "kmt", "370000": "kmt", "500000": "kmt", "510000": "kmt", "520000": "kmt", "530000": "kmt",
+        "410000": "kmt", "610000": "kmt", "620000": "kmt", "630000": "kmt", "640000": "kmt",
+        "140000": "kmt", "110000": "kmt", "120000": "kmt", "130000": "kmt", "150000": "kmt",
+        "210000": "kmt", "220000": "kmt", "230000": "kmt",
+        "540000": "border", "650000": "border",
+        "710000": "occupied", "810000": "occupied", "820000": "occupied"
+      },
+      "baseAreas": [
+        {
+          "id": "jinggangshan",
+          "geoId": "jinggangshan_1928",
+          "name": "井冈山根据地",
+          "shortLabel": "井冈山",
+          "region": "湘赣边（含12月红五军会师）",
+          "faction": "ccp",
+          "established": "1927年10月",
+          "leaders": "毛泽东 · 朱德 · 彭德怀",
+          "summary": "1928年12月彭德怀率红五军主力上井冈山会师，随后准备向赣南闽西突围开辟新局。",
+          "center": [114.17, 26.57],
+          "labelOffset": [-18, 14],
+          "polygon": [[113.52, 26.98], [114.25, 27.18], [114.82, 26.85], [114.74, 26.18], [114.05, 25.95], [113.48, 26.35]]
+        },
+        {
+          "id": "xiangegan",
+          "geoId": "xiangegan",
+          "name": "湘鄂赣边根据地",
+          "shortLabel": "湘鄂赣边",
+          "region": "湘鄂赣边（平江·浏阳·修水·铜鼓）",
+          "faction": "ccp",
+          "established": "1928年7月（平江起义）",
+          "leaders": "彭德怀 · 滕代远",
+          "summary": "平江起义组建红五军后转战湘鄂赣边，形成横跨三省交界的游击根据地。",
+          "center": [113.85, 28.75],
+          "labelOffset": [-22, -10],
+          "polygon": [[113.38, 29.02], [113.98, 29.12], [114.38, 28.82], [114.28, 28.42], [113.68, 28.35], [113.32, 28.65]]
+        },
+        {
+          "id": "gandongbei",
+          "geoId": "gandongbei",
+          "name": "赣东北根据地",
+          "shortLabel": "赣东北",
+          "region": "赣东北（弋阳·横峰·磨盘山）",
+          "faction": "ccp",
+          "established": "1928年1月",
+          "leaders": "方志敏 · 邵式平",
+          "summary": "建成相对稳固的赣东北赤色区域与地方工农武装。",
+          "center": [117.50, 28.45],
+          "labelOffset": [18, -11],
+          "polygon": [[117.02, 28.72], [117.62, 28.82], [118.02, 28.52], [117.92, 28.12], [117.35, 28.05], [116.98, 28.35]]
+        },
+        {
+          "id": "eyubian",
+          "geoId": "eyubian_1928",
+          "name": "鄂豫边根据地",
+          "shortLabel": "鄂豫边",
+          "region": "鄂豫边（柴山堡·黄安·光山）",
+          "faction": "ccp",
+          "established": "1927年11月",
+          "leaders": "吴光浩 · 戴克敏",
+          "summary": "在鄂豫边站稳脚跟，次年进一步向皖西扩展为鄂豫皖根据地。",
+          "center": [114.75, 31.35],
+          "labelOffset": [16, -12],
+          "polygon": [[114.25, 31.65], [114.88, 31.78], [115.32, 31.48], [115.22, 31.02], [114.62, 30.92], [114.20, 31.22]]
+        },
+        {
+          "id": "xiangexi",
+          "geoId": "xiangexi",
+          "name": "湘鄂边/洪湖游击区",
+          "shortLabel": "湘鄂西",
+          "region": "湘鄂边（桑植·鹤峰·监利洪湖）",
+          "faction": "ccp",
+          "established": "1928年春",
+          "leaders": "贺龙 · 周逸群",
+          "summary": "红四军在湘鄂边站稳，洪湖游击队不断壮大。",
+          "center": [113.15, 29.85],
+          "labelOffset": [-20, -11],
+          "polygon": [[112.58, 30.12], [113.28, 30.25], [113.72, 29.95], [113.62, 29.52], [112.95, 29.45], [112.52, 29.75]]
+        },
+        {
+          "id": "gannan_donggu",
+          "geoId": "gannan_donggu",
+          "name": "赣南东固根据地",
+          "shortLabel": "赣南东固",
+          "region": "赣南（吉安东固·兴国一带）",
+          "faction": "ccp",
+          "established": "1928年秋",
+          "leaders": "李文林 · 曾炳春",
+          "summary": "赣南地方武装开辟东固山区根据地，为1929年红四军转战赣南闽西提供重要依托。",
+          "center": [115.75, 26.40],
+          "labelOffset": [22, 12],
+          "polygon": [[115.28, 26.68], [115.88, 26.78], [116.25, 26.48], [116.15, 26.08], [115.58, 26.02], [115.22, 26.32]]
+        }
+      ],
+      "frontlines": [],
+      "milestones": [
+        { "title": "东北易帜：张学良通电服从南京国民政府", "place": "沈阳", "lonLat": [123.43, 41.8], "category": "时政", "faction": "kmt", "summary": "历时两年半的北伐战争至此宣告完成，全国形式统一。" },
+        { "title": "国民政府定都南京，颁行训政", "place": "南京", "lonLat": [118.78, 32.06], "category": "时政", "faction": "kmt", "summary": "进入南京国民政府时期，但桂、冯、阎与中央的编遣矛盾随即酝酿。" },
+        { "title": "南方湘赣、湘鄂赣、赣东北、鄂豫边等山区已成工农割据星火", "place": "井冈山", "lonLat": [114.17, 26.57], "category": "军事", "faction": "ccp", "summary": "省会与干线归国民政府，农村边界山区多处红军根据地初具规模。" }
+      ]
+    }
+  ]
+}

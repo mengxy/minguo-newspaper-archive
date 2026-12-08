@@ -1,0 +1,36 @@
+{
+  "name": "minguo-news-scraper",
+  "version": "1.0.0",
+  "description": "民国历史报纸头版高清影印图片自动化抓取与多模态摘要生成工具（基于 Node.js ESM + Playwright）",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "auth": "node src/auth.js",
+    "start": "node src/index.js",
+    "scrape": "node src/index.js",
+    "summarize": "node src/summarizer.js",
+    "cover-prompt": "node src/cover-prompt.js",
+    "cover": "node src/cover-generator.js",
+    "xhs-cards": "node src/xhs-cards.js",
+    "daily": "node src/daily-job.js",
+    "web": "node src/server.js",
+    "build:public": "node src/public-site/build.js",
+    "mcp": "node src/mcp/server.js",
+    "cf:login": "wrangler login",
+    "cf:whoami": "wrangler whoami",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "npm run build:public && wrangler deploy",
+    "install:browsers": "npx playwright install chromium"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "dotenv": "^16.4.7",
+    "playwright": "^1.50.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.1"
+  }
+}

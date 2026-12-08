@@ -1,0 +1,356 @@
+import 'dotenv/config';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { ensureDir, isDirectRun, logger } from '../utils.js';
+import {
+  getArchivePapers,
+  getDefaultCacheDir,
+  loadPublicArchive,
+  renderArchivePage,
+  renderDayDigestJson,
+  renderDayMarkdown,
+  renderDayPage,
+  renderHomePage,
+  renderLlmsTxt,
+  renderNotFoundPage,
+  renderPaperPage,
+  renderRobotsTxt,
+  renderRssFeed,
+  renderSitemapXml,
+  renderTodayJson,
+  renderYearPage,
+} from './render.js';
+import { buildMapDataJson, renderMapRedirectPage, renderMapWorkbench } from './map.js';
+
+function getDistDir() {
+  return path.resolve(process.cwd(), process.env.PUBLIC_DIST_DIR || './dist-public');
+}
+
+function formatMb(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function buildCloudflareHeaders() {
+  return [
+    '/media/*',
+    '  Cache-Control: public, max-age=31536000, immutable',
+    '  X-Content-Type-Options: nosniff',
+    '',
+    '/day/*',
+    '  Cache-Control: public, max-age=600, s-maxage=86400, stale-while-revalidate=604800',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    '',
+    '/archive/*',
+    '  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    '',
+    '/map/*',
+    '  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    '',
+    '/map/data.json',
+    '  Content-Type: application/json; charset=utf-8',
+    '  Cache-Control: public, max-age=300, s-maxage=3600',
+    '  Access-Control-Allow-Origin: *',
+    '',
+    '/',
+    '  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    '',
+    '/404.html',
+    '  Cache-Control: public, max-age=300',
+    '  X-Content-Type-Options: nosniff',
+    '',
+    '/sitemap.xml',
+    '  Content-Type: application/xml; charset=utf-8',
+    '  Cache-Control: public, max-age=600, s-maxage=3600',
+    '',
+    '/feed.xml',
+    '  Content-Type: application/rss+xml; charset=utf-8',
+    '  Cache-Control: public, max-age=600, s-maxage=3600',
+    '',
+    '/robots.txt',
+    '  Content-Type: text/plain; charset=utf-8',
+    '  Cache-Control: public, max-age=3600',
+    '',
+    '/llms.txt',
+    '  Content-Type: text/plain; charset=utf-8',
+    '  Cache-Control: public, max-age=600, s-maxage=3600',
+    '  Access-Control-Allow-Origin: *',
+    '',
+    '/day/*/index.md',
+    '  Content-Type: text/markdown; charset=utf-8',
+    '  Cache-Control: public, max-age=600, s-maxage=86400',
+    '  Access-Control-Allow-Origin: *',
+    '',
+    '/year/*',
+    '  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    '',
+    '/paper/*',
+    '  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    '',
+    '/today.json',
+    '  Content-Type: application/json; charset=utf-8',
+    '  Cache-Control: public, max-age=300, s-maxage=3600',
+    '  Access-Control-Allow-Origin: *',
+    '',
+    '/day/*/digest.json',
+    '  Content-Type: application/json; charset=utf-8',
+    '  Cache-Control: public, max-age=600, s-maxage=86400',
+    '  Access-Control-Allow-Origin: *',
+    '',
+  ].join('\n');
+}
+
+function buildCloudflareRedirects() {
+  return ['/today / 302', '/rss /feed.xml 301', ''].join('\n');
+}
+
+async function inspectDistBundle(dirPath) {
+  let fileCount = 0;
+  let totalBytes = 0;
+  let maxFileBytes = 0;
+  let maxFileRel = '';
+
+  async function walk(curDir) {
+    const entries = await fs.readdir(curDir, { withFileTypes: true });
+    for (const ent of entries) {
+      const fullPath = path.join(curDir, ent.name);
+      if (ent.isDirectory()) {
+        await walk(fullPath);
+      } else if (ent.isFile()) {
+        const st = await fs.stat(fullPath);
+        fileCount += 1;
+        totalBytes += st.size;
+        if (st.size > maxFileBytes) {
+          maxFileBytes = st.size;
+          maxFileRel = path.relative(dirPath, fullPath);
+        }
+      }
+    }
+  }
+
+  await walk(dirPath);
+  return { fileCount, totalBytes, maxFileBytes, maxFileRel };
+}
+
+/**
+ * 将整个外部公众版生成为纯静态站点 dist-public/（针对 Cloudflare Workers Static Assets 优化）
+ */
+export async function buildPublicStaticSite(options = {}) {
+  const includeRaw = Boolean(options.includeRaw);
+  const siteUrl = (options.siteUrl || process.env.PUBLIC_SITE_URL || 'https://bainian.today').replace(
+    /\/+$/,
+    ''
+  );
+  const mediaUrlPrefix = (
+    options.mediaUrlPrefix ||
+    process.env.PUBLIC_MEDIA_BASE_URL ||
+    '/media'
+  ).replace(/\/+$/, '');
+  const distDir = getDistDir();
+  const cacheDir = getDefaultCacheDir();
+
+  logger.info(`正在构建外部公众版静态站点 (目标域名：${siteUrl}，WebP + Cloudflare 边缘缓存)...`);
+  const archive = await loadPublicArchive({ cacheDir, mediaUrlPrefix });
+
+  await fs.rm(distDir, { recursive: true, force: true });
+  await ensureDir(distDir);
+  await ensureDir(path.join(distDir, 'archive'));
+  await ensureDir(path.join(distDir, 'map'));
+  await ensureDir(path.join(distDir, 'media', 'thumb'));
+  await ensureDir(path.join(distDir, 'media', 'view'));
+  await ensureDir(path.join(distDir, 'media', 'cover'));
+  await ensureDir(path.join(distDir, 'media', 'clips'));
+  await ensureDir(path.join(distDir, 'media', 'xhs-cards'));
+  if (includeRaw) {
+    await ensureDir(path.join(distDir, 'media', 'raw'));
+  }
+
+  const renderOpts = { siteUrl };
+  const mapWorkbench = renderMapWorkbench(archive);
+  await fs.writeFile(
+    path.join(distDir, 'index.html'),
+    renderHomePage(archive, { ...renderOpts, mapWorkbench }),
+    'utf-8'
+  );
+  await fs.writeFile(
+    path.join(distDir, 'archive', 'index.html'),
+    renderArchivePage(archive, renderOpts),
+    'utf-8'
+  );
+  await fs.writeFile(
+    path.join(distDir, 'map', 'index.html'),
+    renderMapRedirectPage(renderOpts),
+    'utf-8'
+  );
+  await fs.writeFile(
+    path.join(distDir, 'map', 'data.json'),
+    await buildMapDataJson(archive, renderOpts),
+    'utf-8'
+  );
+  await fs.writeFile(path.join(distDir, '404.html'), renderNotFoundPage(renderOpts), 'utf-8');
+  await fs.writeFile(path.join(distDir, 'sitemap.xml'), renderSitemapXml(archive, renderOpts), 'utf-8');
+  await fs.writeFile(path.join(distDir, 'robots.txt'), renderRobotsTxt(renderOpts), 'utf-8');
+  await fs.writeFile(path.join(distDir, 'llms.txt'), renderLlmsTxt(archive, renderOpts), 'utf-8');
+  await fs.writeFile(path.join(distDir, 'feed.xml'), renderRssFeed(archive, renderOpts), 'utf-8');
+  await fs.writeFile(path.join(distDir, 'today.json'), renderTodayJson(archive, renderOpts), 'utf-8');
+  await fs.writeFile(path.join(distDir, '_headers'), buildCloudflareHeaders(), 'utf-8');
+  await fs.writeFile(path.join(distDir, '_redirects'), buildCloudflareRedirects(), 'utf-8');
+
+  for (const [yr] of archive.years) {
+    const yearDir = path.join(distDir, 'year', yr);
+    await ensureDir(yearDir);
+    await fs.writeFile(path.join(yearDir, 'index.html'), renderYearPage(archive, yr, renderOpts), 'utf-8');
+  }
+
+  const archivePapers = getArchivePapers(archive);
+  for (const p of archivePapers) {
+    const paperDir = path.join(distDir, 'paper', p.slug);
+    await ensureDir(paperDir);
+    await fs.writeFile(path.join(paperDir, 'index.html'), renderPaperPage(archive, p.slug, renderOpts), 'utf-8');
+  }
+
+  const copiedThumbs = new Set();
+  const copiedViews = new Set();
+  const copiedCovers = new Set();
+
+  for (const day of archive.days) {
+    const dayDir = path.join(distDir, 'day', day.date);
+    await ensureDir(dayDir);
+    await fs.writeFile(
+      path.join(dayDir, 'index.html'),
+      renderDayPage(archive, day.date, { ...renderOpts, includeRaw }),
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(dayDir, 'digest.json'),
+      renderDayDigestJson(archive, day.date, renderOpts),
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(dayDir, 'index.md'),
+      renderDayMarkdown(archive, day.date, renderOpts),
+      'utf-8'
+    );
+
+    if (day.xhs_cover_image?.coverPath && !copiedCovers.has(day.xhs_cover_image.coverFilename)) {
+      await fs.copyFile(
+        day.xhs_cover_image.coverPath,
+        path.join(distDir, 'media', 'cover', day.xhs_cover_image.coverFilename)
+      );
+      copiedCovers.add(day.xhs_cover_image.coverFilename);
+    }
+
+    if (Array.isArray(day.news_clips) && day.news_clips.length > 0) {
+      const dayClipDistDir = path.join(distDir, 'media', 'clips', day.date);
+      await ensureDir(dayClipDistDir);
+      const copiedClips = new Set();
+      for (const item of day.news_clips) {
+        for (const src of item.sources || []) {
+          if (!src.clip_path || !src.clip_filename || copiedClips.has(src.clip_filename)) continue;
+          await fs.copyFile(src.clip_path, path.join(dayClipDistDir, src.clip_filename));
+          copiedClips.add(src.clip_filename);
+        }
+      }
+    }
+
+    if (Array.isArray(day.xhs_cards) && day.xhs_cards.length > 0) {
+      const dayCardDistDir = path.join(distDir, 'media', 'xhs-cards', day.date);
+      await ensureDir(dayCardDistDir);
+      const copiedCards = new Set();
+      for (const card of day.xhs_cards) {
+        if (!card.card_path || !card.card_filename || copiedCards.has(card.card_filename)) continue;
+        await fs.copyFile(card.card_path, path.join(dayCardDistDir, card.card_filename));
+        copiedCards.add(card.card_filename);
+      }
+    }
+
+    for (const paper of day.papers) {
+      if (!copiedThumbs.has(paper.thumb_filename)) {
+        await fs.copyFile(
+          paper.thumb_path,
+          path.join(distDir, 'media', 'thumb', paper.thumb_filename)
+        );
+        copiedThumbs.add(paper.thumb_filename);
+      }
+      if (!copiedViews.has(paper.view_filename)) {
+        await fs.copyFile(
+          paper.view_path,
+          path.join(distDir, 'media', 'view', paper.view_filename)
+        );
+        copiedViews.add(paper.view_filename);
+      }
+      if (includeRaw) {
+        const rawSrc = path.resolve(process.cwd(), process.env.OUTPUT_DIR || './output', paper.raw_filename);
+        await fs.copyFile(rawSrc, path.join(distDir, 'media', 'raw', paper.raw_filename));
+      }
+    }
+  }
+
+  const bundle = await inspectDistBundle(distDir);
+  const maxMiB = (bundle.maxFileBytes / (1024 * 1024)).toFixed(2);
+  if (bundle.maxFileBytes > 25 * 1024 * 1024) {
+    logger.warn(
+      `存在超过 Cloudflare 25 MiB 单文件限制的资源：${bundle.maxFileRel} (${maxMiB} MiB)`
+    );
+  }
+  if (bundle.fileCount > 20000) {
+    logger.warn(`导出文件总数 (${bundle.fileCount}) 超过 Cloudflare 免费版 20,000 文件配额`);
+  }
+
+  logger.success(`静态站点已导出至：${distDir}`);
+  logger.info(
+    `共生成 ${archive.days.length + archive.years.length + archivePapers.length + 4} 个 HTML 页面 + ${archive.days.length} 份 index.md + map/data.json + _headers / _redirects / sitemap.xml / robots.txt / llms.txt / feed.xml`
+  );
+  logger.info(
+    `Cloudflare 产物校验：总文件 ${bundle.fileCount} 个（上限 20,000），总大小 ${formatMb(
+      bundle.totalBytes
+    )}，最大单文件 ${bundle.maxFileRel || '-'} (${maxMiB} MiB，上限 25 MiB)`
+  );
+  logger.info(
+    `图片极限压缩：原始扫描总体积 ${formatMb(archive.stats.rawBytesTotal)} ➔ 缩略图 ${formatMb(
+      archive.stats.optimizedThumbBytesTotal
+    )} / 高清阅览图 ${formatMb(archive.stats.optimizedViewBytesTotal)}`
+  );
+
+  return { distDir, archive, bundle };
+}
+
+if (isDirectRun(import.meta.url)) {
+  const { values } = parseArgs({
+    options: {
+      'site-url': { type: 'string' },
+      'media-url': { type: 'string' },
+      'include-raw': { type: 'boolean', default: false },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+    allowPositionals: false,
+  });
+
+  if (values.help) {
+    console.log(`
+用法:
+  npm run build:public [-- --site-url https://bainian.today --media-url /media --include-raw]
+`);
+    process.exit(0);
+  }
+
+  buildPublicStaticSite({
+    siteUrl: values['site-url'],
+    mediaUrlPrefix: values['media-url'],
+    includeRaw: values['include-raw'],
+  }).catch((error) => {
+    logger.error(`构建外部静态站点失败：${error.message}`);
+    process.exit(1);
+  });
+}

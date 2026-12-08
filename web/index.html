@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>百年前的今天 · 民国历史报纸数字档案馆 (1911–1949)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <!-- 报头区：民国老报头版风格双线报眉 -->
+    <header class="masthead">
+      <div class="masthead-top-rule">
+        <span>馆藏数字化存档 · 民国报刊头版影像汇辑</span>
+        <span id="archiveUpdatedAt">档案索引加载中…</span>
+      </div>
+
+      <div class="masthead-main">
+        <div class="masthead-title-block">
+          <div class="seal-stamp" aria-hidden="true">史料<br />典藏</div>
+          <div>
+            <h1 class="masthead-title">民國報海 · 歷史頭版數字檔案館</h1>
+            <p class="masthead-subtitle">
+              1911 武昌起义 — 1949 开国大典 · 《申报》《大公报》《益世报》《晨报》《中央日报》《新华日报》《解放日报》《人民日报》头版高清影印档案
+            </p>
+          </div>
+        </div>
+
+        <div class="masthead-actions">
+          <button id="toggleScrapePanelBtn" class="btn-primary" type="button">
+            ＋ 新建抓取任务
+          </button>
+          <button id="refreshBtn" class="btn-outline" type="button" title="重新扫描 output/ 与 timeline.json">
+            ↻ 刷新档案
+          </button>
+        </div>
+      </div>
+
+      <div class="stats-strip" aria-label="馆藏统计">
+        <div class="stat-cell">
+          <span class="stat-label">历史节点</span>
+          <strong class="stat-value" id="statNodes">—</strong>
+        </div>
+        <div class="stat-cell">
+          <span class="stat-label">高清头版</span>
+          <strong class="stat-value" id="statPapers">—</strong>
+        </div>
+        <div class="stat-cell">
+          <span class="stat-label">收录报种</span>
+          <strong class="stat-value" id="statTitles">—</strong>
+        </div>
+        <div class="stat-cell">
+          <span class="stat-label">AI 新闻速览</span>
+          <strong class="stat-value" id="statBriefs">—</strong>
+        </div>
+        <div class="stat-cell">
+          <span class="stat-label">影印总体积</span>
+          <strong class="stat-value" id="statBytes">—</strong>
+        </div>
+      </div>
+    </header>
+
+    <!-- 「百年前的今天」日更运营工作台 -->
+    <section id="today100Card" class="today100-card" aria-label="百年前的今天运营工作台">
+      <div class="today100-main">
+        <div class="today100-badges">
+          <span class="seal-pill">百年前的今天</span>
+          <strong id="today100Date" class="today100-date">1926-11-29</strong>
+          <span id="today100Era" class="era-tag">民国15年</span>
+          <span id="today100TodayRef" class="today100-ref">对应今日：—</span>
+        </div>
+        <p id="today100StatusText" class="today100-status">正在检测今日档案收录情况…</p>
+        <p id="today100Msg" class="today100-msg hidden"></p>
+      </div>
+
+      <div class="today100-actions">
+        <button id="today100ScrapeBtn" class="btn-primary" type="button">
+          ⚡ 一键抓今日 (1–4版)
+        </button>
+        <button id="today100Next7Btn" class="btn-outline" type="button">
+          📅 备稿未来 7 天
+        </button>
+        <button id="today100CurateBtn" class="btn-outline" type="button">
+          📰 今日选题编稿
+        </button>
+        <button id="today100DigestBtn" class="btn-outline" type="button">
+          📄 查看今日汇总稿
+        </button>
+        <button id="today100JumpBtn" class="btn-outline hidden" type="button">
+          定位今日档案 ↓
+        </button>
+      </div>
+    </section>
+
+    <!-- 折叠态运行中任务提示横幅 -->
+    <div id="activeJobBanner" class="active-job-banner hidden" role="status">
+      <div class="banner-left">
+        <span class="pulse-dot"></span>
+        <span id="activeJobBannerText">抓取任务运行中…</span>
+      </div>
+      <button id="expandScrapePanelBtn" class="btn-outline btn-sm" type="button">查看实时监控</button>
+    </div>
+
+    <!-- 工作台主导航标签栏 -->
+    <nav id="workbenchTabs" class="workbench-tabs" role="tablist" aria-label="工作台视图切换">
+      <button type="button" class="workbench-tab active" data-tab="curate" role="tab" aria-selected="true">
+        📰 选题与编稿
+      </button>
+      <button type="button" class="workbench-tab" data-tab="prompt" role="tab" aria-selected="false">
+        🎛️ Prompt 实验室
+      </button>
+      <button type="button" class="workbench-tab" data-tab="scrape" role="tab" aria-selected="false">
+        ⚡ 抓取与监控
+        <span id="scrapeTabDot" class="pulse-dot hidden" aria-hidden="true"></span>
+      </button>
+      <button type="button" class="workbench-tab" data-tab="archive" role="tab" aria-selected="false">
+        📚 馆藏档案
+      </button>
+    </nav>
+
+    <!-- Tab 1：选题与编稿工作台（默认主视图） -->
+    <section id="tabCurate" class="tab-panel" role="tabpanel" aria-label="选题与编稿工作台">
+      <div class="curate-toolbar scrape-console">
+        <div class="curate-toolbar-main">
+          <div class="field-group">
+            <label class="form-label" for="curateDateSelect">目标日期</label>
+            <select id="curateDateSelect"></select>
+          </div>
+          <div class="field-group">
+            <label class="form-label" for="curateStyleSelect">输出风格</label>
+            <select id="curateStyleSelect">
+              <option value="xiaohongshu">小红书短图文</option>
+              <option value="x">X (Twitter) 长文</option>
+            </select>
+          </div>
+          <div class="curate-stage-group">
+            <span id="curateOcrBadge" class="status-badge idle">文字缓存检测中…</span>
+            <button id="curateOcrBtn" class="btn-outline btn-sm" type="button">📝 提取/补全版面文字</button>
+            <span id="curateItemsBadge" class="status-badge idle">条目未解析</span>
+            <button id="curateParseBtn" class="btn-outline btn-sm" type="button">🧩 AI 拆条与重要度评分</button>
+            <button id="curateReparseBtn" class="btn-outline btn-sm" type="button">🔄 重新拆条</button>
+            <button id="curateClipBtn" class="btn-outline btn-sm" type="button">✂️ 定位裁剪新闻块</button>
+            <button id="curateXhsCardsBtn" class="btn-outline btn-sm" type="button">🎴 生成小红书 3:4 卡片</button>
+          </div>
+        </div>
+        <div class="curate-toolbar-cta">
+          <button id="curateGenerateBtn" class="btn-primary" type="button">✍️ 基于所选条目生成预览</button>
+        </div>
+      </div>
+
+      <div class="curate-grid">
+        <!-- 左栏：结构化条目与人工勾筛选题 -->
+        <div class="curate-list-pane scrape-console">
+          <div class="curate-filter-head">
+            <div class="curate-filter-controls">
+              <select id="curateFilterMode" aria-label="筛选重要度或已选">
+                <option value="all">全部条目</option>
+                <option value="gte4">仅重要（≥4★）</option>
+                <option value="eq5">仅核心（5★）</option>
+                <option value="selected">只看已勾选</option>
+              </select>
+              <button id="curateSelectRecommendedBtn" class="btn-outline btn-sm" type="button">推荐勾选</button>
+              <button id="curateSelectAllBtn" class="btn-outline btn-sm" type="button">全选可见</button>
+              <button id="curateClearSelectionBtn" class="btn-outline btn-sm" type="button">清空</button>
+            </div>
+            <span id="curateSelectedCount" class="day-count-badge">已选 0 条</span>
+          </div>
+
+          <div id="curateCategoryFilters" class="chip-list curate-cat-chips"></div>
+          <div id="curateStatusMsg" class="today100-msg hidden" role="status"></div>
+          <div id="curateItemsList" class="curate-items-list">
+            <div class="log-empty">正在加载新闻条目…</div>
+          </div>
+        </div>
+
+        <!-- 右栏：生成结果预览与采纳定稿 -->
+        <div class="curate-preview-pane scrape-console">
+          <div class="pl-result-head">
+            <div id="curateResultMeta" class="monitor-meta">勾选左侧新闻条目并可上下调序，点击「基于所选条目生成预览」</div>
+            <div class="curate-preview-switches">
+              <button id="curateJumpPromptBtn" class="btn-outline btn-sm" type="button">🎛️ 调 Prompt</button>
+              <div class="view-switch">
+                <button id="curateViewRenderedBtn" class="view-btn active" type="button">渲染效果</button>
+                <button id="curateViewRawBtn" class="view-btn" type="button">Markdown 原文</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="curateResultRendered" class="pl-result-box curate-result-box brief-content">
+            <div class="log-empty">等待根据所选条目生成预览…</div>
+          </div>
+          <textarea
+            id="curateResultRaw"
+            class="pl-textarea pl-result-raw hidden"
+            rows="22"
+            placeholder="生成后的 Markdown 原文将显示在这里，可微调后采纳为正式汇总稿…"
+          ></textarea>
+
+          <div class="pl-result-actions">
+            <button id="curateOpenSavedBtn" class="btn-outline btn-sm" type="button" disabled>🎨 查看正式稿与封面</button>
+            <button id="curateCopyBtn" class="btn-outline btn-sm" type="button" disabled>复制预览 Markdown</button>
+            <button id="curateAdoptBtn" class="btn-primary btn-sm" type="button" disabled>📌 采纳覆盖正式汇总稿</button>
+          </div>
+
+          <section id="curateXhsCardsPanel" class="xhs-cards-panel hidden" aria-label="小红书 3:4 切片图文卡预览">
+            <div class="xhs-cards-panel-head">
+              <strong id="curateXhsCardsTitle">🎴 小红书 3:4 报摘切片卡片</strong>
+              <span class="monitor-meta">1200×1600 竖版 · 适配小红书轮播图</span>
+            </div>
+            <div id="curateXhsCardsGrid" class="xhs-card-grid"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2：每日汇总 Prompt 微调与测试实验室 -->
+    <section id="tabPrompt" class="tab-panel hidden" role="tabpanel" aria-label="Prompt 实验室">
+      <section id="promptLabPanel" class="scrape-console prompt-lab" aria-label="每日汇总 Prompt 微调与测试台">
+      <div class="scrape-console-header">
+        <div>
+          <div class="monitor-title-row">
+            <h2 class="console-title">每日汇总 Prompt 微调 &amp; 试跑实验室</h2>
+            <span id="plConfigBadge" class="status-badge idle">系统默认模板</span>
+          </div>
+          <p class="console-subtitle">
+            支持人肉修改 System / User Prompt 并用任意已抓取日期试跑对比（试跑默认仅预览，不覆盖已发布汇总稿）
+          </p>
+        </div>
+      </div>
+
+      <div class="prompt-lab-grid">
+        <div class="prompt-editor-pane">
+          <div class="form-row form-inline-options">
+            <div class="field-group flex-1">
+              <label class="form-label" for="plDateSelect">测试目标日期</label>
+              <select id="plDateSelect"></select>
+            </div>
+            <div class="field-group">
+              <label class="form-label" for="plStyleSelect">排版风格模板</label>
+              <select id="plStyleSelect">
+                <option value="xiaohongshu">小红书短图文</option>
+                <option value="x">X (Twitter) 长文</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="form-label" for="plMaxImages">送图上限</label>
+              <input id="plMaxImages" type="number" min="1" max="16" value="8" />
+            </div>
+            <div class="field-group">
+              <label class="form-label" for="plTemperature">Temperature</label>
+              <input id="plTemperature" type="number" min="0" max="1.5" step="0.1" value="0.3" />
+            </div>
+          </div>
+
+          <div id="plSelectionPreview" class="pl-selection-bar">正在加载版面选择预览…</div>
+
+          <div id="plOcrBar" class="pl-ocr-bar">
+            <span id="plOcrStatus" class="pl-ocr-status">正在检查版面文字缓存…</span>
+            <div class="pl-ocr-actions">
+              <button id="plExtractOcrBtn" class="btn-outline btn-sm" type="button">📝 提取/补全版面文字</button>
+              <button id="plForceOcrBtn" class="btn-outline btn-sm" type="button">🔄 强制重识</button>
+              <button id="plToggleOcrBtn" class="btn-outline btn-sm" type="button">📄 查看已识别文字</button>
+            </div>
+          </div>
+          <textarea
+            id="plOcrPreview"
+            class="pl-textarea pl-ocr-preview hidden"
+            rows="10"
+            readonly
+            placeholder="阶段一识图后的客观原文转录将显示在这里…"
+          ></textarea>
+
+          <div class="field-group">
+            <label class="form-label" for="plSystemPrompt">System Prompt（角色设定与全局写作红线）</label>
+            <textarea id="plSystemPrompt" class="pl-textarea" rows="6"></textarea>
+          </div>
+
+          <div class="field-group">
+            <div class="pl-label-row">
+              <label class="form-label" for="plUserPrompt">User Prompt 模板（按所选风格独立保存）</label>
+              <span class="pl-vars-hint">可用变量：<code>{{date}}</code> <code>{{minguoDate}}</code> <code>{{minguoDateLabel}}</code> <code>{{papersLabel}}</code> <code>{{event}}</code> <code>{{sourceText}}</code></span>
+            </div>
+            <textarea id="plUserPrompt" class="pl-textarea" rows="11"></textarea>
+          </div>
+
+          <div class="form-row form-submit-row">
+            <div class="form-buttons">
+              <button id="plSavePromptBtn" class="btn-outline" type="button">💾 保存为默认 Prompt</button>
+              <button id="plResetPromptBtn" class="btn-outline" type="button">↺ 恢复默认</button>
+              <label class="checkbox-label">
+                <input id="plUseCuratedItems" type="checkbox" checked />
+                <span>优先按当前已勾选新闻条目试跑（取消则送入全部版面原文）</span>
+              </label>
+            </div>
+            <div class="form-buttons">
+              <button id="plTestBtn" class="btn-primary" type="button">🧪 试跑测试（仅预览）</button>
+            </div>
+          </div>
+          <div id="plStatusMsg" class="today100-msg hidden" role="status"></div>
+        </div>
+
+        <div class="prompt-result-pane">
+          <div class="pl-result-head">
+            <div id="plResultMeta" class="monitor-meta">修改左侧 Prompt 后点击「🧪 试跑测试」，即可在此查看实时生成效果</div>
+            <div class="view-switch">
+              <button id="plViewRenderedBtn" class="view-btn active" type="button">渲染效果</button>
+              <button id="plViewRawBtn" class="view-btn" type="button">Markdown 原文</button>
+            </div>
+          </div>
+
+          <div id="plResultRendered" class="pl-result-box brief-content">
+            <div class="log-empty">等待试跑测试结果…</div>
+          </div>
+          <textarea id="plResultRaw" class="pl-textarea pl-result-raw hidden" rows="20" placeholder="试跑后的 Markdown 原文将显示在这里，可微调后直接采纳保存…"></textarea>
+
+          <div class="pl-result-actions">
+            <button id="plCopyResultBtn" class="btn-outline btn-sm" type="button" disabled>复制测试 Markdown</button>
+            <button id="plAdoptResultBtn" class="btn-primary btn-sm" type="button" disabled>📌 采纳此结果覆盖正式汇总稿</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    </section>
+
+    <!-- Tab 3：在线抓取与任务监控 -->
+    <section id="tabScrape" class="tab-panel hidden" role="tabpanel" aria-label="抓取与监控">
+      <section id="scrapeConsole" class="scrape-console" aria-label="抓取任务控制台">
+        <div class="scrape-console-header">
+          <div>
+            <h2 class="console-title">在线抓取控制台 &amp; 实时监控</h2>
+            <p class="console-subtitle">选择历史起止时间段与目标报刊，任务将在后台按防封控延迟运行，并自动刷新档案展示</p>
+          </div>
+        </div>
+
+        <div class="scrape-console-grid">
+          <!-- 左侧：任务参数表单 -->
+          <form id="scrapeForm" class="scrape-form">
+            <div class="form-row">
+              <span class="form-label">历史时段快捷预设：</span>
+              <div class="preset-list">
+                <button type="button" class="preset-btn" data-from="1937-07-07" data-to="1937-07-10" data-papers="申报,大公报,益世报">
+                  七七事变 (1937-07-07~10)
+                </button>
+                <button type="button" class="preset-btn" data-from="1945-08-14" data-to="1945-08-16" data-papers="大公报,中央日报,新华日报,解放日报">
+                  抗战胜利 (1945-08-14~16)
+                </button>
+                <button type="button" class="preset-btn" data-from="1949-04-23" data-to="1949-04-25" data-papers="大公报,人民日报">
+                  解放南京 (1949-04-23~25)
+                </button>
+                <button type="button" class="preset-btn" data-from="1949-09-30" data-to="1949-10-02" data-papers="人民日报,大公报">
+                  开国大典 (1949-09-30~10-02)
+                </button>
+              </div>
+            </div>
+
+            <div class="form-row date-range-row">
+              <div class="field-group">
+                <label class="form-label" for="jobFromDate">开始日期</label>
+                <input id="jobFromDate" type="date" min="1872-04-30" max="1952-12-31" value="1911-11-01" required />
+              </div>
+              <span class="range-sep">至</span>
+              <div class="field-group">
+                <label class="form-label" for="jobToDate">结束日期</label>
+                <input id="jobToDate" type="date" min="1872-04-30" max="1952-12-31" value="1911-11-01" required />
+              </div>
+              <span id="jobDayCount" class="day-count-badge">共 1 天</span>
+            </div>
+
+            <div class="form-row">
+              <span class="form-label">目标报刊（可多选）：</span>
+              <div id="jobPaperToggles" class="chip-list">
+                <button type="button" class="paper-toggle active" data-paper-name="申报">《申报》</button>
+                <button type="button" class="paper-toggle" data-paper-name="大公报">《大公报》</button>
+                <button type="button" class="paper-toggle" data-paper-name="益世报">《益世报》</button>
+                <button type="button" class="paper-toggle" data-paper-name="中央日报">《中央日报》</button>
+                <button type="button" class="paper-toggle" data-paper-name="新华日报">《新华日报》</button>
+                <button
+                  type="button"
+                  class="paper-toggle hidden"
+                  data-paper-name="解放日报"
+                  data-min-date="1941-05-16"
+                  title="延安《解放日报》创刊于 1941-05-16（收录至 1947 年）"
+                >
+                  《解放日报》
+                </button>
+                <button type="button" class="paper-toggle" data-paper-name="晨报">《晨报》</button>
+                <button type="button" class="paper-toggle" data-paper-name="人民日报">《人民日报》</button>
+              </div>
+            </div>
+
+            <div class="form-row form-inline-options">
+              <div class="field-group flex-1">
+                <label class="form-label" for="customPapersInput">自定义补充报刊（逗号分隔，可选）</label>
+                <input id="customPapersInput" type="text" placeholder="例如：华北日报,大刚报" />
+              </div>
+              <div class="field-group">
+                <label class="form-label" for="jobEditions">抓取版次</label>
+                <select id="jobEditions">
+                  <option value="1">仅第 1 版（头版）</option>
+                  <option value="1-2">第 1–2 版</option>
+                  <option value="1-4" selected>第 1–4 版（推荐：含要闻）</option>
+                  <option value="1-6">第 1–6 版</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="form-label" for="jobSource">数据源</label>
+                <select id="jobSource">
+                  <option value="auto">自动路由（推荐）</option>
+                  <option value="modernhistory">抗战与近代文献平台</option>
+                  <option value="nlc">中国国家图书馆</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-row form-submit-row">
+              <label class="checkbox-label">
+                <input id="jobForce" type="checkbox" />
+                <span>强制重抓已存在日期（忽略 done 状态）</span>
+              </label>
+
+              <div class="form-buttons">
+                <button id="cancelJobBtn" class="btn-danger hidden" type="button">■ 中止当前任务</button>
+                <button id="startJobBtn" class="btn-primary" type="submit">▶ 开始抓取</button>
+              </div>
+            </div>
+
+            <div id="jobFormError" class="form-error hidden" role="alert"></div>
+          </form>
+
+          <!-- 右侧：实时状态与日志监控 -->
+          <div id="jobMonitor" class="job-monitor">
+            <div class="monitor-top">
+              <div>
+                <div class="monitor-title-row">
+                  <span id="jobStatusBadge" class="status-badge idle">暂无运行任务</span>
+                  <span id="jobRangeTitle" class="monitor-range">—</span>
+                </div>
+                <div id="jobElapsed" class="monitor-meta">选择日期与报刊后点击「开始抓取」</div>
+              </div>
+            </div>
+
+            <div class="progress-track" aria-label="抓取进度">
+              <div id="jobProgressFill" class="progress-fill" style="width: 0%"></div>
+            </div>
+
+            <div class="monitor-stats">
+              <div class="m-stat"><span>当前日期</span><strong id="mCurrentDate">—</strong></div>
+              <div class="m-stat"><span>已处理天数</span><strong id="mProcessed">0 / 0</strong></div>
+              <div class="m-stat"><span>新保存头版</span><strong id="mSaved">0</strong></div>
+              <div class="m-stat"><span>馆藏暂缺</span><strong id="mUnavailable">0</strong></div>
+              <div class="m-stat"><span>断点跳过</span><strong id="mSkipped">0</strong></div>
+              <div class="m-stat"><span>失败</span><strong id="mFailed">0</strong></div>
+            </div>
+
+            <div id="jobLogBox" class="log-console" aria-live="polite">
+              <div class="log-empty">等待任务输出日志…</div>
+            </div>
+
+            <div id="recentJobsWrap" class="recent-jobs hidden">
+              <span class="recent-label">历史任务：</span>
+              <div id="recentJobsList" class="recent-jobs-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Tab 4：全量馆藏档案浏览 -->
+    <section id="tabArchive" class="tab-panel hidden" role="tabpanel" aria-label="馆藏档案">
+      <!-- 检索与筛选栏 -->
+      <section class="controls-bar" aria-label="检索与筛选">
+      <div class="search-box">
+        <label class="sr-only" for="searchInput">检索历史节点、报纸或民国纪年</label>
+        <input
+          id="searchInput"
+          type="search"
+          placeholder="搜索日期（1937-07-08）、历史事件（武昌/抗战）、民国纪年或报刊名…"
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="view-switch" role="group" aria-label="视图切换">
+        <button id="viewTimelineBtn" class="view-btn active" type="button" data-view="timeline">
+          编年时间轴
+        </button>
+        <button id="viewGalleryBtn" class="view-btn" type="button" data-view="gallery">
+          画廊网格
+        </button>
+      </div>
+    </section>
+
+    <section class="filter-rows" aria-label="按报刊与来源筛选">
+      <div class="filter-group">
+        <span class="filter-label">报刊：</span>
+        <div id="paperFilters" class="chip-list"></div>
+      </div>
+      <div class="filter-group">
+        <span class="filter-label">馆藏源：</span>
+        <div id="sourceFilters" class="chip-list"></div>
+      </div>
+    </section>
+
+    <!-- 主体两栏结构：左侧编年目录轨 + 右侧头版典藏区 -->
+    <div class="workspace-grid">
+      <aside id="timelineRailWrap" class="timeline-rail-wrap" aria-label="历史时间线目录">
+        <div class="rail-header">
+          <span>编年索引</span>
+          <span id="visibleCountBadge" class="rail-count">0 节点</span>
+        </div>
+        <nav id="timelineRail" class="timeline-rail"></nav>
+      </aside>
+
+      <main id="archiveMain" class="archive-main">
+        <div class="loading-state">正在整理馆藏目录与高清影印档案…</div>
+      </main>
+    </div>
+    </section>
+
+    <footer class="archive-footer">
+      <span>数据来源：抗日战争与近代中日关系文献数据平台 (modernhistory.org.cn) &amp; 中国国家图书馆 (read.nlc.cn)</span>
+      <span>点击任意报纸头版可进入高倍率无损缩放阅览器</span>
+    </footer>
+  </div>
+
+  <!-- 全屏高清头版阅览器模态框 -->
+  <div id="readerModal" class="reader-modal hidden" role="dialog" aria-modal="true" aria-labelledby="readerTitle">
+    <header class="reader-toolbar">
+      <div class="reader-heading">
+        <span id="readerSeal" class="reader-seal">头版</span>
+        <div>
+          <h2 id="readerTitle" class="reader-title">《申报》</h2>
+          <p id="readerSubtitle" class="reader-subtitle">1911-10-10 · 宣统三年</p>
+        </div>
+      </div>
+
+      <div class="reader-controls">
+        <button id="zoomOutBtn" class="tool-btn" type="button" title="缩小 (-)">－</button>
+        <span id="zoomLabel" class="zoom-readout">适应</span>
+        <button id="zoomInBtn" class="tool-btn" type="button" title="放大 (+)">＋</button>
+        <button id="zoomFitBtn" class="tool-btn" type="button" title="适应窗口 (0)">适应窗口</button>
+        <button id="zoomActualBtn" class="tool-btn" type="button" title="1:1 原始分辨率">1:1 原图</button>
+        <span class="tool-divider"></span>
+        <button id="prevItemBtn" class="tool-btn" type="button" title="上一份 (←)">← 上一份</button>
+        <button id="nextItemBtn" class="tool-btn" type="button" title="下一份 (→)">下一份 →</button>
+        <span class="tool-divider"></span>
+        <button id="toggleDrawerBtn" class="tool-btn active" type="button" title="显示/隐藏档案详情">档案详情</button>
+        <button id="closeModalBtn" class="tool-btn tool-btn-close" type="button" title="关闭 (Esc)">✕</button>
+      </div>
+    </header>
+
+    <div class="reader-body">
+      <div id="readerViewport" class="reader-viewport">
+        <div id="readerStage" class="reader-stage">
+          <img id="readerImage" class="reader-image" alt="报纸头版高清影印" draggable="false" />
+          <div id="readerHighlightBox" class="reader-highlight-box hidden" aria-hidden="true"></div>
+        </div>
+        <div class="reader-hint">滚轮缩放 · 鼠标拖拽平移 · 双击放大/还原 · 左右方向键切换</div>
+      </div>
+
+      <aside id="readerDrawer" class="reader-drawer">
+        <section class="drawer-section">
+          <h3 class="drawer-heading">典藏档案元数据</h3>
+          <dl id="readerMetaList" class="meta-dl"></dl>
+          <div id="readerLinks" class="drawer-actions"></div>
+        </section>
+
+        <section class="drawer-section">
+          <h3 class="drawer-heading">当日历史新闻速览</h3>
+          <div id="readerBrief" class="brief-content"></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- 《百年前的今天》跨报汇总稿阅读与复制模态框 -->
+  <div id="digestModal" class="digest-modal hidden" role="dialog" aria-modal="true" aria-labelledby="digestModalTitle">
+    <div class="digest-dialog">
+      <header class="digest-dialog-header">
+        <div>
+          <h2 id="digestModalTitle" class="console-title">百年前的今天 · 汇总稿</h2>
+          <p id="digestModalSubtitle" class="console-subtitle">—</p>
+        </div>
+        <div class="digest-dialog-actions">
+          <button id="copyDigestBtn" class="btn-primary btn-sm" type="button">一键复制 Markdown</button>
+          <a id="downloadDigestLink" class="btn-outline btn-sm" href="#" download>下载 .md</a>
+          <button id="closeDigestBtn" class="btn-outline btn-sm" type="button">关闭</button>
+        </div>
+      </header>
+      <div id="digestCoverPanel" class="digest-cover-panel hidden">
+        <div class="digest-cover-thumb-wrap">
+          <img id="digestCoverImg" alt="小红书 3:4 封面图预览" />
+          <div id="digestCoverEmpty" class="digest-cover-empty hidden">尚未生成封面图</div>
+        </div>
+        <div class="digest-cover-meta">
+          <div class="digest-cover-head">
+            <strong>🎨 小红书 3:4 复古封面头图</strong>
+            <span id="digestCoverKeywords" class="era-tag"></span>
+          </div>
+          <pre id="digestCoverPromptText" class="digest-cover-prompt"></pre>
+          <div class="digest-cover-actions">
+            <button id="copyCoverPromptBtn" class="btn-outline btn-sm" type="button">复制生图 Prompt</button>
+            <button id="regenCoverBtn" class="btn-outline btn-sm" type="button">↻ 重新生成头图</button>
+            <a id="downloadCoverLink" class="btn-outline btn-sm hidden" href="#" download>下载封面 PNG</a>
+          </div>
+        </div>
+      </div>
+      <div id="digestModalBody" class="digest-dialog-body brief-content"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

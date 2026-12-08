@@ -1,0 +1,1899 @@
+import 'dotenv/config';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parseArgs, promisify } from 'node:util';
+import { cropNewsClip, ensureGridOverlayImages } from './clipper.js';
+import { ensureEnhancedScan } from './image-enhance.js';
+import { generateXhsCover } from './cover-generator.js';
+import { buildXhsCoverPrompt, extractCoverKeywords } from './cover-prompt.js';
+import { runKnowledgeAnchoredExtraction } from './knowledge.js';
+import { proofreadDigest } from './proofreader.js';
+import {
+  detectImageFormat,
+  ensureDir,
+  fileExists,
+  isDirectRun,
+  logger,
+  readJson,
+  sanitizeFilename,
+  withRetry,
+  writeJsonAtomic,
+} from './utils.js';
+
+const execFileAsync = promisify(execFile);
+
+export function getOutputDir() {
+  return path.resolve(process.cwd(), process.env.OUTPUT_DIR || './output');
+}
+
+function getVisionCacheDir() {
+  return path.resolve(process.cwd(), process.env.LLM_VISION_CACHE_DIR || './public-cache/llm-1280');
+}
+
+/**
+ * 将送入多模态大模型的扫描大图压缩至 1280px 清晰 JPEG（兼顾文字可辨性与接口响应速度）
+ */
+async function prepareImageForVision(imagePath, maxWidth = Number(process.env.LLM_IMAGE_WIDTH) || 1280) {
+  const absPath = path.resolve(imagePath);
+  const enhanced = await ensureEnhancedScan(absPath);
+  const effectivePath = enhanced.path;
+  const effectiveStat = await fs.stat(effectivePath);
+  const rawBytes = effectiveStat.size;
+
+  const readOriginal = async () => {
+    const buf = await fs.readFile(effectivePath);
+    const detected = detectImageFormat(buf);
+    return {
+      buffer: buf,
+      mimeType: detected?.mimeType || 'image/jpeg',
+      rawBytes,
+      sentBytes: buf.length,
+    };
+  };
+
+  if (rawBytes <= 550 * 1024 || maxWidth <= 0) {
+    return readOriginal();
+  }
+
+  const cacheDir = getVisionCacheDir();
+  await ensureDir(cacheDir);
+  const stem = sanitizeFilename(path.basename(absPath, path.extname(absPath)));
+  const cachedJpg = path.join(cacheDir, `${stem}_${maxWidth}.jpg`);
+
+  if (await fileExists(cachedJpg)) {
+    const cacheStat = await fs.stat(cachedJpg);
+    if (cacheStat.size > 0 && cacheStat.mtimeMs >= enhanced.mtimeMs) {
+      const buf = await fs.readFile(cachedJpg);
+      return { buffer: buf, mimeType: 'image/jpeg', rawBytes, sentBytes: buf.length };
+    }
+  }
+
+  try {
+    await execFileAsync('sips', [
+      '-s',
+      'format',
+      'jpeg',
+      '-s',
+      'formatOptions',
+      '82',
+      '--resampleWidth',
+      String(maxWidth),
+      effectivePath,
+      '--out',
+      cachedJpg,
+    ]);
+    const buf = await fs.readFile(cachedJpg);
+    if (buf.length > 0 && buf.length < rawBytes) {
+      return { buffer: buf, mimeType: 'image/jpeg', rawBytes, sentBytes: buf.length };
+    }
+  } catch {
+    await fs.rm(cachedJpg, { force: true }).catch(() => {});
+  }
+
+  const cachedWebp = path.join(cacheDir, `${stem}_${maxWidth}.webp`);
+  try {
+    await execFileAsync('cwebp', [
+      '-resize',
+      String(maxWidth),
+      '0',
+      '-q',
+      '82',
+      '-mt',
+      '-quiet',
+      effectivePath,
+      '-o',
+      cachedWebp,
+    ]);
+    const buf = await fs.readFile(cachedWebp);
+    if (buf.length > 0 && buf.length < rawBytes) {
+      return { buffer: buf, mimeType: 'image/webp', rawBytes, sentBytes: buf.length };
+    }
+  } catch {
+    await fs.rm(cachedWebp, { force: true }).catch(() => {});
+  }
+
+  return readOriginal();
+}
+
+/**
+ * 从图片文件名或元数据中解析日期与报纸名称，用于规范输出 Markdown 路径
+ */
+function resolveBriefIdentity(imagePath, metaData = {}) {
+  const baseName = path.basename(imagePath, path.extname(imagePath));
+  const match = /^(\d{4}-\d{2}-\d{2})_(.+?)_第\d+版$/.exec(baseName);
+
+  const date = metaData.date || match?.[1] || 'unknown-date';
+  const paperName = metaData.paperName || metaData.paper_name || match?.[2] || baseName;
+  const event = metaData.event || '历史新闻节点';
+  const minguoDate = metaData.minguo_date || metaData.minguoDate || '';
+  const sourceUrl = metaData.source_url || metaData.sourceUrl || '';
+
+  return { date, paperName, event, minguoDate, sourceUrl };
+}
+
+/**
+ * 构造针对民国竖排繁体老报纸头版的多模态提示词
+ */
+function buildPrompts({ date, minguoDate, paperName, event }) {
+  const systemPrompt = [
+    '你是一位精通中国近现代史、新闻史及民国时期繁体竖排文献的史料整理专家。',
+    '请仔细辨识用户提供的民国历史报纸头版高清影印图像（注意：民国报刊常为繁体字、竖排右起左行、含文言或半白话电讯体，并可能带有广告与边栏）。',
+    '你的任务是准确提取核心版面信息，并用简练、客观、准确的现代汉语输出一份《当日历史新闻速览》Markdown 文档。',
+  ].join('\n');
+
+  const userPrompt = [
+    `请分析这份历史报纸头版影印图片，并生成《当日历史新闻速览》：`,
+    `- 报纸名称：《${paperName}》`,
+    `- 出版日期：${date}${minguoDate ? `（${minguoDate}）` : ''}`,
+    `- 关联历史节点：${event}`,
+    '',
+    '请严格按以下 Markdown 结构输出：',
+    '1. **版面概览**：简述头版整体布局（如报头、社论/短评、核心要闻区、重大商业或政治广告位置）。',
+    '2. **核心大标题转写**：逐条列出头版最醒目的主标题与副标题（尽量保留原繁体用词并在必要时附现代汉语括注）。',
+    '3. **要闻与电讯摘要**：提炼头版主要报道与各路电讯（如北京电、汉口电、上海专电等）的核心事实，每条 1~3 句，标明电讯来源或时间线索。',
+    '4. **史料价值与时代注记**：结合当日历史背景简评该头版反映的舆论风向或史料细节；若局部影印字迹模糊，请如实标注“[字迹漫漶待考]”，切勿杜撰原文未载内容。',
+  ].join('\n');
+
+  return { systemPrompt, userPrompt };
+}
+
+function isValidSecret(value) {
+  const s = String(value || '').trim();
+  return Boolean(s && s !== 'your_api_key_here' && s !== 'your_gemini_api_key_here');
+}
+
+/**
+ * 解析多模态大模型接口配置（同时支持 Google Gemini 原生 generateContent 与 OpenAI 兼容格式）
+ */
+export function resolveLlmConfig() {
+  const explicitProvider = (process.env.LLM_PROVIDER || 'auto').trim().toLowerCase();
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const openaiKey = (process.env.LLM_API_KEY || '').trim();
+  const llmBaseUrl = (process.env.LLM_BASE_URL || '').trim();
+  const timeoutMs = Number(process.env.LLM_TIMEOUT_MS) || 120000;
+
+  let provider = 'openai';
+  if (explicitProvider === 'gemini') {
+    provider = 'gemini';
+  } else if (explicitProvider === 'openai') {
+    provider = 'openai';
+  } else if (isValidSecret(geminiKey) && !isValidSecret(openaiKey)) {
+    provider = 'gemini';
+  } else if (/generativelanguage\.googleapis\.com/i.test(llmBaseUrl) && !/\/openai\b/i.test(llmBaseUrl)) {
+    provider = 'gemini';
+  }
+
+  if (provider === 'gemini') {
+    const apiKey = isValidSecret(geminiKey) ? geminiKey : openaiKey;
+    if (!isValidSecret(apiKey)) {
+      throw new Error(
+        '未配置有效的 GEMINI_API_KEY（或 LLM_API_KEY）。请在 .env 文件中设置 GEMINI_API_KEY=...（推荐模型 gemini-2.5-flash）。'
+      );
+    }
+    const baseUrl = (
+      process.env.GEMINI_BASE_URL ||
+      (llmBaseUrl && /generativelanguage/i.test(llmBaseUrl) ? llmBaseUrl : 'https://generativelanguage.googleapis.com/v1beta')
+    ).replace(/\/+$/, '');
+    const llmModelEnv = (process.env.LLM_MODEL || '').trim();
+    const model = (
+      process.env.GEMINI_MODEL ||
+      (/gemini/i.test(llmModelEnv) ? llmModelEnv : 'gemini-2.5-flash')
+    ).trim();
+    return { provider: 'gemini', apiKey, baseUrl, model, timeoutMs };
+  }
+
+  if (!isValidSecret(openaiKey)) {
+    throw new Error(
+      '未配置有效的 LLM_API_KEY 或 GEMINI_API_KEY。请在 .env 中填写 GEMINI_API_KEY（原生 Gemini）或 LLM_API_KEY（OpenAI 兼容接口）。'
+    );
+  }
+  const baseUrl = (llmBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const model = (process.env.LLM_MODEL || 'gpt-4o').trim();
+  return { provider: 'openai', apiKey: openaiKey, baseUrl, model, timeoutMs };
+}
+
+export async function invokeLlm({
+  systemPrompt,
+  contentParts = [],
+  userText = '',
+  temperature = 0.25,
+  label = '大模型调用',
+  modelOverride = '',
+  timeoutMs = 0,
+  maxTokens = 0,
+}) {
+  const cfg = resolveLlmConfig();
+  const model = modelOverride || cfg.model;
+  const reqTimeoutMs = Number(timeoutMs) > 0 ? Number(timeoutMs) : cfg.timeoutMs;
+
+  const { text, usage } = await withRetry(
+    async () => {
+      let responseJson;
+      if (cfg.provider === 'gemini') {
+        const endpoint = `${cfg.baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
+        const geminiParts = userText
+          ? [{ text: userText }]
+          : contentParts.map((part) =>
+              part.type === 'image'
+                ? { inlineData: { mimeType: part.mimeType, data: part.base64 } }
+                : { text: part.text }
+            );
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': cfg.apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: geminiParts }],
+            generationConfig: { temperature },
+          }),
+          signal: AbortSignal.timeout(reqTimeoutMs),
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => '');
+          const err = new Error(`Gemini API 请求失败 (HTTP ${response.status}): ${errorText.slice(0, 400)}`);
+          err.status = response.status;
+          throw err;
+        }
+        responseJson = await response.json();
+      } else {
+        const endpoint = cfg.baseUrl.endsWith('/chat/completions')
+          ? cfg.baseUrl
+          : `${cfg.baseUrl}/chat/completions`;
+        const openaiContent = userText
+          ? userText
+          : contentParts.map((part) =>
+              part.type === 'image'
+                ? {
+                    type: 'image_url',
+                    image_url: { url: `data:${part.mimeType};base64,${part.base64}`, detail: 'high' },
+                  }
+                : { type: 'text', text: part.text }
+            );
+        const openaiBody = {
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: openaiContent },
+          ],
+        };
+        if (!/v4-pro|reasoner/i.test(model)) {
+          openaiBody.temperature = temperature;
+        }
+        if (Number(maxTokens) > 0) {
+          openaiBody.max_tokens = Number(maxTokens);
+        }
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cfg.apiKey}`,
+          },
+          body: JSON.stringify(openaiBody),
+          signal: AbortSignal.timeout(reqTimeoutMs),
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => '');
+          const err = new Error(`LLM API 请求失败 (HTTP ${response.status}): ${errorText.slice(0, 400)}`);
+          err.status = response.status;
+          throw err;
+        }
+        responseJson = await response.json();
+      }
+
+      let extractedText = '';
+      let extractedUsage = null;
+      if (cfg.provider === 'gemini') {
+        const parts = responseJson?.candidates?.[0]?.content?.parts;
+        extractedText = Array.isArray(parts) ? parts.map((p) => p?.text || '').join('\n').trim() : '';
+        extractedUsage = responseJson?.usageMetadata || null;
+      } else {
+        const rawContent = responseJson?.choices?.[0]?.message?.content;
+        extractedText = Array.isArray(rawContent)
+          ? rawContent.map((part) => part?.text || '').join('\n').trim()
+          : String(rawContent || '').trim();
+        extractedUsage = responseJson?.usage || null;
+      }
+
+      if (!extractedText) {
+        const finishReason = responseJson?.choices?.[0]?.finish_reason || responseJson?.candidates?.[0]?.finishReason || 'unknown';
+        throw new Error(
+          `大模型 (${cfg.provider}:${model}) 返回内容为空 (finish_reason=${finishReason})，请检查模型配置或请求内容。`
+        );
+      }
+
+      return { text: extractedText, usage: extractedUsage };
+    },
+    {
+      maxRetries: 3,
+      baseDelayMs: 2500,
+      label,
+      shouldRetry: (err) => !err.status || err.status === 429 || err.status >= 500,
+    }
+  );
+
+  return { text, usage, model, provider: cfg.provider };
+}
+
+/**
+ * 统一调用多模态大模型（支持 Gemini 原生 generateContent 与 OpenAI Chat Completions Vision）
+ */
+export async function callVisionLlm({ systemPrompt, contentParts, temperature = 0.25, label = '多模态分析' }) {
+  return invokeLlm({ systemPrompt, contentParts, temperature, label });
+}
+
+/**
+ * 纯文本调用大模型（阶段二汇稿专用：不传图片，仅基于阶段一缓存的版面文字进行编排）
+ */
+export async function callTextLlm({ systemPrompt, userPrompt, temperature = 0.25, label = '文本生成' }) {
+  return invokeLlm({
+    systemPrompt,
+    userText: userPrompt,
+    temperature,
+    label,
+    modelOverride: (process.env.LLM_TEXT_MODEL || '').trim(),
+  });
+}
+
+/**
+ * 推理/强文本模型调用（用于历史知识线索梳理与跨报核验，默认使用 deepseek-v4-pro）
+ */
+export async function callReasoningLlm({
+  systemPrompt,
+  userPrompt,
+  temperature = 0.2,
+  label = '推理模型调用',
+  model = '',
+  timeoutMs = 240000,
+  maxTokens = 0,
+}) {
+  const cfg = resolveLlmConfig();
+  let targetModel = String(model || '').trim();
+  if (!targetModel) {
+    if (cfg.provider === 'openai' && /deepseek/i.test(cfg.baseUrl)) {
+      targetModel = (process.env.KNOWLEDGE_MODEL || process.env.LLM_TEXT_MODEL || 'deepseek-v4-pro').trim();
+    } else {
+      targetModel = (process.env.KNOWLEDGE_MODEL || process.env.LLM_TEXT_MODEL || cfg.model).trim();
+    }
+  }
+  return invokeLlm({
+    systemPrompt,
+    userText: userPrompt,
+    temperature,
+    label,
+    modelOverride: targetModel,
+    timeoutMs,
+    maxTokens,
+  });
+}
+
+/**
+ * 调用多模态大模型 API（支持原生 Gemini 与兼容 OpenAI 格式）生成每日历史新闻摘要
+ * @param {string} imagePath - 头版高清影印图片路径
+ * @param {object} metaData - 关联元数据（可包含 date, minguo_date, event, paperName/paper_name, source_url）
+ * @returns {Promise<{ markdownPath: string, content: string, usage: object | null }>}
+ */
+export async function generateDailyBrief(imagePath, metaData = {}) {
+  const cfg = resolveLlmConfig();
+  const absImagePath = path.resolve(imagePath);
+  if (!(await fileExists(absImagePath))) {
+    throw new Error(`找不到待分析的报纸影印图片：${absImagePath}`);
+  }
+
+  const prepared = await prepareImageForVision(absImagePath);
+  const mimeType = prepared.mimeType || metaData.mime_type || 'image/jpeg';
+  const base64Image = prepared.buffer.toString('base64');
+  const identity = resolveBriefIdentity(absImagePath, metaData);
+  const { systemPrompt, userPrompt } = buildPrompts(identity);
+
+  logger.info(
+    `正在调用 ${cfg.provider} (${cfg.model}) 解析 [${identity.date}] 《${identity.paperName}》版面（原图 ${(
+      prepared.rawBytes / 1024
+    ).toFixed(0)} KB ➔ 压缩 ${(prepared.sentBytes / 1024).toFixed(0)} KB）...`
+  );
+
+  const { text: briefContent, usage, model } = await callVisionLlm({
+    systemPrompt,
+    temperature: 0.2,
+    label: `多模态摘要 [${identity.date} 《${identity.paperName}》]`,
+    contentParts: [
+      { type: 'text', text: userPrompt },
+      { type: 'image', mimeType, base64: base64Image },
+    ],
+  });
+
+  const outputDir = getOutputDir();
+  await ensureDir(outputDir);
+  const safePaper = sanitizeFilename(identity.paperName);
+  const markdownPath = path.join(outputDir, `${identity.date}_${safePaper}_新闻速览.md`);
+
+  const headerLines = [
+    `# ${identity.date} 《${identity.paperName}》当日历史新闻速览`,
+    '',
+    `- **历史日期**：${identity.date}${identity.minguoDate ? `（${identity.minguoDate}）` : ''}`,
+    `- **历史事件**：${identity.event}`,
+    `- **头版影印图**：${path.basename(absImagePath)}`,
+    identity.sourceUrl ? `- **来源 URL**：${identity.sourceUrl}` : null,
+    `- **生成模型**：${model}`,
+    `- **生成时间**：${new Date().toISOString()}`,
+    '',
+    '---',
+    '',
+    briefContent,
+    '',
+  ]
+    .filter((line) => line !== null)
+    .join('\n');
+
+  await fs.writeFile(markdownPath, headerLines, 'utf-8');
+  logger.success(`新闻速览已生成并保存至：${markdownPath}`);
+
+  return {
+    markdownPath,
+    content: headerLines,
+    usage: usage || null,
+  };
+}
+
+const DIGEST_PAPER_PRIORITY = [
+  '申报',
+  '大公报',
+  '人民日报',
+  '益世报',
+  '中央日报',
+  '新华日报',
+  '解放日报',
+  '晨报',
+  '时报',
+  '民国日报',
+  '顺天时报',
+  '世界日报',
+  '大刚报',
+  '华北日报',
+];
+
+function getEditionNewsOrder(item) {
+  const edNum =
+    Number(item?.edition_number) || Number(/^第(\d+)版$/.exec(item?.edition || '')?.[1]) || 1;
+  const orderMap = { 2: 0, 3: 1, 1: 2, 4: 3 };
+  return edNum in orderMap ? orderMap[edNum] : 10 + edNum;
+}
+
+/**
+ * 平衡挑选同一天多份报纸的多版面影印图（优先第2、3版时政要闻，兼顾第1版报头与广告彩蛋）
+ */
+export function selectBalancedEditions(papers, maxImages = 8) {
+  const byPaper = new Map();
+  for (const p of papers) {
+    if (!p?.image_path) continue;
+    if (!byPaper.has(p.paper_name)) byPaper.set(p.paper_name, []);
+    byPaper.get(p.paper_name).push(p);
+  }
+
+  for (const list of byPaper.values()) {
+    list.sort((a, b) => getEditionNewsOrder(a) - getEditionNewsOrder(b));
+  }
+
+  const queues = Array.from(byPaper.entries())
+    .sort(([nameA], [nameB]) => {
+      const idxA = DIGEST_PAPER_PRIORITY.indexOf(nameA);
+      const idxB = DIGEST_PAPER_PRIORITY.indexOf(nameB);
+      const rankA = idxA === -1 ? 999 : idxA;
+      const rankB = idxB === -1 ? 999 : idxB;
+      return rankA - rankB || nameA.localeCompare(nameB, 'zh-CN');
+    })
+    .map(([, list]) => list);
+
+  const selected = [];
+  let round = 0;
+  while (selected.length < maxImages) {
+    let pushed = false;
+    for (const q of queues) {
+      if (round < q.length && selected.length < maxImages) {
+        selected.push(q[round]);
+        pushed = true;
+      }
+    }
+    if (!pushed) break;
+    round += 1;
+  }
+  return selected;
+}
+
+const PAGE_TRANSCRIBE_SYSTEM_PROMPT = [
+  '你是一位极其严谨的民国历史文献转录员，专门把民国竖排繁体老报纸的单页影印图客观转录为纯文字档案。',
+  '铁律：',
+  '1. **直接写“发生了什么”，禁止目录式转述**：以事件当事方为主语写明实际发生的事情、时间、地点、行动或公告内容与金额价格；严禁写“报道……相关事宜”“内容涉及……”“提及……动向”“刊载……等事件”等空壳句。若某条正文糊掉只有大标题清晰，直接照抄原标题并注明“（正文模糊）”。',
+  '2. **纯客观转录，零评论、零判断**：只照实记录版面上印了什么，严禁写任何“对比”“反差”“可见”“竟然”“反映出”之类的主观议论或修辞总结。',
+  '3. **时政、商业、民生公告同等详实**：不要只摘大字时政新闻；凡字迹清晰可辨的金融行情、银行/公司启事、法律声明、学校招生、商号商品名与具体定价/折扣、戏院电影、房产租售都要一并认真转录。',
+  '4. **宁缺毋滥，不猜字**：模糊、残缺或无法确定人名/地名/数字的细字直接略过，不杜撰、不脑补，也不要在正文里写“[?]”或校对说明。',
+].join('\n');
+
+function buildPageTranscribePrompt({ date, minguoDate, paperName, edition }) {
+  const minguoLabel = minguoDate ? `（${minguoDate}）` : '';
+  return [
+    `请将这份 ${date}${minguoLabel} 《${paperName}》 ${edition} 的影印图，严格按以下三栏客观转录为纯文字事实清单：`,
+    '',
+    '【版面属性】',
+    '（一行简要写明报头/版面栏目名，如要闻版、本埠新闻版、商业/广告版等，若版面未标注则省略）',
+    '',
+    '【新闻与专电】',
+    '（逐条转录清晰报道、电讯、政局消息实际发生的事：保留核心原词，写清发报地、时间、人物、机构、具体行动与关键数字。例：不要写“报道陈调元与齐燮元电报相关事宜”，应写“陈调元致电齐燮元称国民革命军已进入安徽，齐燮元将率部抵抗”；若只有标题清晰，直接抄原标题加“（正文模糊）”）',
+    '',
+    '【商业、金融、公告与广告】',
+    '（同等详细地逐条转录银行/公司启事、法律声明、学校招生、金融公债汇率行情、书局/药房/百货商号广告、商品名、具体定价/折扣、戏院影片、房产租售等具体事项）',
+    '',
+    '只记录字迹清晰可辨的事实，不写总结、不加评语、不做对比。',
+  ].join('\n');
+}
+
+function getTranscriptPath(date) {
+  return path.join(getOutputDir(), `${date}_版面文字.json`);
+}
+
+function getPageTranscriptKey(item) {
+  return `${item.paper_name}::${item.edition || '第1版'}`;
+}
+
+export async function loadDateTranscript(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return null;
+  const transcriptPath = getTranscriptPath(date);
+  if (!(await fileExists(transcriptPath))) return null;
+  try {
+    const data = await readJson(transcriptPath);
+    if (!data || !Array.isArray(data.pages)) return null;
+    return { path: transcriptPath, ...data };
+  } catch {
+    return null;
+  }
+}
+
+async function transcribeSinglePage(date, minguoDate, item) {
+  if (!(await fileExists(item.image_path))) {
+    throw new Error(`找不到版面图片：${item.image_path}`);
+  }
+  const stat = await fs.stat(item.image_path);
+  const ocrMaxWidth = Number(process.env.LLM_OCR_IMAGE_WIDTH || process.env.LLM_IMAGE_WIDTH) || 1600;
+  const prepared = await prepareImageForVision(item.image_path, ocrMaxWidth);
+  const mimeType = prepared.mimeType || item.mime_type || 'image/jpeg';
+  const edition = item.edition || '第1版';
+  const prompt = buildPageTranscribePrompt({
+    date,
+    minguoDate,
+    paperName: item.paper_name,
+    edition,
+  });
+
+  logger.info(
+    `[阶段一 OCR] 正在识图转录 ${date} 《${item.paper_name}》 ${edition}（${(
+      prepared.rawBytes / 1024
+    ).toFixed(0)} KB ➔ ${(prepared.sentBytes / 1024).toFixed(0)} KB）...`
+  );
+
+  const { text, model, provider } = await callVisionLlm({
+    systemPrompt: PAGE_TRANSCRIBE_SYSTEM_PROMPT,
+    temperature: 0.1,
+    label: `单页转录 [${date} 《${item.paper_name}》 ${edition}]`,
+    contentParts: [
+      { type: 'text', text: prompt },
+      { type: 'image', mimeType, base64: prepared.buffer.toString('base64') },
+    ],
+  });
+
+  return {
+    key: getPageTranscriptKey(item),
+    paper_name: item.paper_name,
+    edition,
+    edition_number: Number(item.edition_number) || 1,
+    image_path: item.image_path,
+    image_size: stat.size,
+    model,
+    provider,
+    extracted_at: new Date().toISOString(),
+    text: text.trim(),
+  };
+}
+
+/**
+ * 阶段一：确保指定版面的客观文字转录结果已缓存在 output/<date>_版面文字.json
+ * 仅对缺失或图片尺寸变化（或 force=true）的版面调视觉模型识图，已缓存版面零图片开销直接复用。
+ */
+export async function ensureDateTranscript(date, selectedPages, options = {}) {
+  const force = Boolean(options.force);
+  const minguoDate = String(options.minguoDate || '');
+  const transcriptPath = getTranscriptPath(date);
+  const existing = await loadDateTranscript(date);
+  const pageMap = new Map();
+
+  if (existing?.pages) {
+    for (const p of existing.pages) {
+      if (p?.key) pageMap.set(p.key, p);
+    }
+  }
+
+  const pending = [];
+  let cachedCount = 0;
+
+  for (const item of selectedPages) {
+    if (!item?.image_path || !(await fileExists(item.image_path))) continue;
+    const key = getPageTranscriptKey(item);
+    const cached = pageMap.get(key);
+    const stat = await fs.stat(item.image_path);
+    const isFresh =
+      !force &&
+      cached &&
+      typeof cached.text === 'string' &&
+      cached.text.trim().length > 0 &&
+      Number(cached.image_size) === stat.size;
+
+    if (isFresh) {
+      cachedCount += 1;
+    } else {
+      pending.push(item);
+    }
+  }
+
+  let freshlyOcrdPages = 0;
+  if (pending.length > 0) {
+    const concurrency = Math.max(1, Math.min(3, Number(options.concurrency) || 3));
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, pending.length) }, async () => {
+      while (cursor < pending.length) {
+        const current = pending[cursor++];
+        const transcribed = await transcribeSinglePage(date, minguoDate, current);
+        pageMap.set(transcribed.key, transcribed);
+        freshlyOcrdPages += 1;
+      }
+    });
+    await Promise.all(workers);
+
+    const allPages = Array.from(pageMap.values()).sort(
+      (a, b) =>
+        (DIGEST_PAPER_PRIORITY.indexOf(a.paper_name) === -1
+          ? 999
+          : DIGEST_PAPER_PRIORITY.indexOf(a.paper_name)) -
+          (DIGEST_PAPER_PRIORITY.indexOf(b.paper_name) === -1
+            ? 999
+            : DIGEST_PAPER_PRIORITY.indexOf(b.paper_name)) ||
+        (Number(a.edition_number) || 1) - (Number(b.edition_number) || 1)
+    );
+
+    await writeJsonAtomic(transcriptPath, {
+      date,
+      minguo_date: minguoDate,
+      updated_at: new Date().toISOString(),
+      pages: allPages,
+    });
+    logger.success(`[阶段一 OCR] ${date} 已更新文字缓存：${transcriptPath}（新增 ${freshlyOcrdPages} 版，复用 ${cachedCount} 版）`);
+  }
+
+  const orderedSelectedPages = selectedPages
+    .map((item) => pageMap.get(getPageTranscriptKey(item)))
+    .filter((p) => p && p.text);
+
+  return {
+    transcriptPath,
+    pages: orderedSelectedPages,
+    allPages: Array.from(pageMap.values()),
+    ocrStats: {
+      totalPages: orderedSelectedPages.length,
+      cachedPages: cachedCount,
+      freshlyOcrdPages,
+      reusedCache: freshlyOcrdPages === 0,
+    },
+  };
+}
+
+/**
+ * 单独执行阶段一：提取并缓存某天所选版面的纯文字档案（不写汇稿、不做观点加工）
+ */
+export async function transcribeDatePages(date, options = {}) {
+  const promptConfig = await loadDigestPromptConfig();
+  const maxImages = Math.max(
+    1,
+    Math.min(16, Number(options.maxImages ?? promptConfig.defaultMaxImages) || 8)
+  );
+  const outputDir = getOutputDir();
+  const metaPath = path.join(outputDir, `${date}_meta.json`);
+  if (!(await fileExists(metaPath))) {
+    throw new Error(`未找到 ${date} 的元数据文件（${metaPath}），请先抓取该日期报纸。`);
+  }
+  const meta = await readJson(metaPath);
+  const allPapers = Array.isArray(meta.papers) ? meta.papers : [];
+  const selected = selectBalancedEditions(allPapers, maxImages);
+  if (selected.length === 0) {
+    throw new Error(`${date} 尚无可用的已下载版面图片。`);
+  }
+  return ensureDateTranscript(date, selected, {
+    force: Boolean(options.force),
+    minguoDate: meta.minguo_date || '',
+  });
+}
+
+export function formatTranscriptForDigest(pages, date) {
+  return pages
+    .map((p) => `=== ${date} 《${p.paper_name}》 ${p.edition} ===\n${p.text}`)
+    .join('\n\n');
+}
+
+const NEWS_ITEM_CATEGORIES = ['时政', '军事', '外交', '金融商业', '社会民生', '广告物价', '国际'];
+
+export function getNewsItemsPath(date) {
+  return path.join(getOutputDir(), `${date}_新闻条目.json`);
+}
+
+const NEWS_PARSE_SYSTEM_PROMPT = [
+  '你是一位民国历史报刊史料编目员，负责把已经转录好的报纸版面文字拆解为一条条清晰、独立、可核查的新闻与公告条目 JSON 清单，并评估每条的历史信息重要度。',
+  '拆解与评分原则：',
+  '1. **直接写“发生了什么”，严禁“报纸报道了什么”式目录腔**：`summary` 必须以事件当事方（人物、部队、机构、商号）为主语直接陈述发生了什么事实；严禁以“《XX报》第X版载/刊/报道…”开头，严禁出现“内容涉及…”“相关事宜”“等事件”“该版记载…”等空洞概括语（报纸出处一律只放在 `sources` 数组里）。',
+  '2. **事实忠实，跨报合并**：同一天不同报纸报道同一事件（例如两份报纸都报了张宗昌抵津），请合并为一条，在 `sources` 中列出所有见报出处；不同事件切勿硬拼成一条。',
+  '3. **政军要闻与商业生活同等尊重**：政治、军事、外交电讯，与银行清理、股东会、物价定价、书局/药房/影戏院/招生/法律声明同样属于当天真实历史切片，均需认真拆出并客观评分，不要一味压低商业或生活条目，也不要做地域对比或加主观评语。',
+  '4. **重要度 1~5 分标尺**：',
+  '   - 5 分：当日核心重大动态，且版面事实完整清楚（知名人物重要动向/逝世、重大政军决策或战事变化、影响广泛的金融/工商事件、重大国际新闻）；',
+  '   - 4 分：具体充实的重要动态（明确人名/时间/地点的军政调动、外交交涉、大型企业/银行/法院公告、带具体定价或折扣的典型商号与文教广告）；',
+  '   - 3 分：事实清晰的地方专电、社团/学校启事、常规商号与文娱讯息；',
+  '   - 2 分：细节较少的短讯或局部不清的条目；',
+  '   - 1 分：只有泛泛标题或“正文模糊/仅见名目”而写不出具体事实的条目（**凡原文缺少具体行动细节的条目一律不得高于 2 分**）。',
+  '5. **输出格式**：严格只输出合法 JSON 数组（12~24 条左右），不要输出 Markdown 说明或前后多余文字。',
+].join('\n');
+
+function buildNewsParsePrompt({ date, minguoDate, sourceText }) {
+  const minguoLabel = minguoDate ? `（${minguoDate}）` : '';
+  return [
+    `请根据以下 ${date}${minguoLabel} 多份民国报纸的客观转录文字，提取所有字迹清晰、事实完整的独立新闻、专电、公告与商业广告条目，输出 JSON 数组。`,
+    '',
+    '每个 JSON 对象严格包含如下字段：',
+    '- "title": 10~28字客观短标题，直接写人/事/公告/定价（不带句号，不加评论或对比）；',
+    `- "category": 从 [${NEWS_ITEM_CATEGORIES.join(', ')}] 中选一个最贴切的分类；`,
+    '- "importance": 1 到 5 的整数；',
+    '- "importance_reason": 15~35字简要说明评分依据（例如“多家大报刊载且涉及主要政军人物行程”或“写明银行清理期限与具体业务细则”）；',
+    '- "summary": 35~95字客观事件事实，必须直接写清谁做了什么、何时何地、公告要求或价格数字；**严禁**写“某报报道……”“内容涉及……”“……等事件”，不要把报纸名写入 summary；',
+    '- "sources": 数组，元素为 {"paper_name": "大公报", "edition": "第2版"}，列出所有报道该条目的报刊与版次。',
+    '',
+    '【已转录版面文字】',
+    sourceText,
+  ].join('\n');
+}
+
+export function normalizeNewsCategory(raw) {
+  const s = String(raw || '').trim();
+  if (NEWS_ITEM_CATEGORIES.includes(s)) return s;
+  if (/军|战|兵/.test(s)) return '军事';
+  if (/外|俄|英|法|日|国际|使/.test(s)) return /国际/.test(s) ? '国际' : '外交';
+  if (/金|银|商|股|市|债/.test(s)) return '金融商业';
+  if (/广|价|药|书|戏|影/.test(s)) return '广告物价';
+  if (/政|阁|会|省|电/.test(s)) return '时政';
+  return '社会民生';
+}
+
+function parseNewsItemsJson(rawText) {
+  let cleaned = String(rawText || '').trim();
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(cleaned);
+  if (fenceMatch) cleaned = fenceMatch[1].trim();
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const arrMatch = /\[[\s\S]*\]/.exec(cleaned);
+    if (!arrMatch) {
+      throw new Error('AI 未返回合法的 JSON 新闻条目数组，请重试解析。');
+    }
+    parsed = JSON.parse(arrMatch[0]);
+  }
+
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.items)
+      ? parsed.items
+      : [];
+
+  const sanitized = rawList
+    .map((item) => {
+      const title = String(item?.title || '').trim();
+      const summary = String(item?.summary || '').trim();
+      if (!title || !summary) return null;
+      const impRaw = Math.round(Number(item?.importance) || 3);
+      const importance = Math.max(1, Math.min(5, impRaw));
+      const rawSources = Array.isArray(item?.sources) ? item.sources : [];
+      const seenSources = new Set();
+      const sources = [];
+      for (const src of rawSources) {
+        const paperName = String(src?.paper_name || src?.paperName || '').replace(/[《》\s]/g, '').trim();
+        const edition = String(src?.edition || '第1版').trim() || '第1版';
+        if (!paperName) continue;
+        const k = `${paperName}::${edition}`;
+        if (seenSources.has(k)) continue;
+        seenSources.add(k);
+        sources.push({ paper_name: paperName, edition });
+      }
+      return {
+        title,
+        category: normalizeNewsCategory(item?.category),
+        importance,
+        importance_reason: String(item?.importance_reason || item?.reason || '').trim(),
+        summary,
+        sources,
+      };
+    })
+    .filter(Boolean);
+
+  if (sanitized.length === 0) {
+    throw new Error('未能从版面文字中解析出有效新闻条目。');
+  }
+
+  sanitized.sort((a, b) => b.importance - a.importance || b.sources.length - a.sources.length);
+
+  return sanitized.map((item, idx) => ({
+    id: `item_${String(idx + 1).padStart(2, '0')}`,
+    order: idx,
+    selected: false,
+    ...item,
+  }));
+}
+
+function applyDefaultItemSelection(items) {
+  const maxDefault = Math.min(7, items.length);
+  const selectedIds = new Set();
+  const commercialCats = new Set(['金融商业', '社会民生', '广告物价']);
+
+  // 先保证入选至多 2 条重要商业/社会民生/广告定价条目，避免只选政军
+  const commercialPicks = items.filter((it) => commercialCats.has(it.category) && it.importance >= 3).slice(0, 2);
+  for (const it of commercialPicks) {
+    selectedIds.add(it.id);
+  }
+
+  // 再按重要度从高到低补齐 4~5 分条目直至达到默认上限
+  for (const it of items) {
+    if (selectedIds.size >= maxDefault) break;
+    if (it.importance >= 4) {
+      selectedIds.add(it.id);
+    }
+  }
+
+  // 若仍不足 5 条，按序补齐
+  for (const it of items) {
+    if (selectedIds.size >= Math.min(5, items.length)) break;
+    selectedIds.add(it.id);
+  }
+
+  return items.map((it) => ({
+    ...it,
+    selected: selectedIds.has(it.id),
+  }));
+}
+
+export async function loadDateNewsItems(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return null;
+  const itemsPath = getNewsItemsPath(date);
+  if (!(await fileExists(itemsPath))) return null;
+  try {
+    const data = await readJson(itemsPath);
+    if (!data || !Array.isArray(data.items)) return null;
+    return { path: itemsPath, ...data };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 阶段二：以历史知识为基点结合当日报纸转录文字，提取、核验、重估并补充结构化新闻条目，缓存于 output/<date>_新闻条目.json
+ */
+export async function extractDateNewsItems(date, options = {}) {
+  const transcriptMeta = await loadDateTranscript(date);
+  const itemsPath = getNewsItemsPath(date);
+  const existing = await loadDateNewsItems(date);
+
+  const canReuse =
+    !options.force &&
+    !options.forceOcr &&
+    !options.forceKnowledge &&
+    existing &&
+    existing.pipeline_version === 'knowledge-v2' &&
+    Array.isArray(existing.items) &&
+    existing.items.length > 0 &&
+    (!transcriptMeta?.updated_at || existing.transcript_updated_at === transcriptMeta.updated_at);
+
+  if (canReuse) {
+    return {
+      itemsPath,
+      date,
+      minguo_date: existing.minguo_date || transcriptMeta?.minguo_date || '',
+      items: existing.items,
+      model: existing.model || null,
+      provider: existing.provider || null,
+      elapsedMs: 0,
+      reusedCache: true,
+      ocrStats: null,
+    };
+  }
+
+  if (options.legacyParse !== true) {
+    return runKnowledgeAnchoredExtraction(date, options);
+  }
+
+  const ocrResult = await transcribeDatePages(date, {
+    maxImages: options.maxImages,
+    force: Boolean(options.forceOcr),
+  });
+  const latestTranscriptMeta = await loadDateTranscript(date);
+  const sourceText = formatTranscriptForDigest(ocrResult.pages, date);
+  const minguoDate = latestTranscriptMeta?.minguo_date || '';
+  const cfg = resolveLlmConfig();
+  const textModelName = (process.env.LLM_TEXT_MODEL || '').trim() || cfg.model;
+
+  logger.info(
+    `[阶段二拆条] 正在调用 ${cfg.provider} (${textModelName}) 将 ${date} 共 ${ocrResult.pages.length} 版转录文字解析为结构化新闻条目并评估重要度...`
+  );
+
+  const startMs = Date.now();
+  const { text: rawJson, model, provider } = await callTextLlm({
+    systemPrompt: NEWS_PARSE_SYSTEM_PROMPT,
+    userPrompt: buildNewsParsePrompt({ date, minguoDate, sourceText }),
+    temperature: 0.1,
+    label: `结构化新闻拆条 [${date}]`,
+  });
+  const elapsedMs = Date.now() - startMs;
+
+  const parsedItems = applyDefaultItemSelection(parseNewsItemsJson(rawJson));
+  const payload = {
+    date,
+    minguo_date: minguoDate,
+    transcript_updated_at: latestTranscriptMeta?.updated_at || null,
+    model,
+    provider,
+    updated_at: new Date().toISOString(),
+    items: parsedItems,
+  };
+  await writeJsonAtomic(itemsPath, payload);
+  logger.success(
+    `[阶段二拆条] ${date} 共解析 ${parsedItems.length} 条新闻/公告，已保存至：${itemsPath}（耗时 ${(
+      elapsedMs / 1000
+    ).toFixed(1)}s）`
+  );
+
+  return {
+    itemsPath,
+    date,
+    minguo_date: minguoDate,
+    items: parsedItems,
+    model,
+    provider,
+    elapsedMs,
+    reusedCache: false,
+    ocrStats: ocrResult.ocrStats,
+  };
+}
+
+/**
+ * 保存用户在工作台勾选与排序后的新闻条目状态
+ */
+export async function saveDateNewsItemsSelection(date, payload = {}) {
+  const existing = await loadDateNewsItems(date);
+  if (!existing) {
+    throw new Error(`尚未解析 ${date} 的新闻条目，请先执行「解析新闻条目」。`);
+  }
+
+  let items = existing.items.map((it) => ({ ...it }));
+  if (Array.isArray(payload.orderedIds) && payload.orderedIds.length > 0) {
+    const byId = new Map(items.map((it) => [it.id, it]));
+    const reordered = [];
+    for (const id of payload.orderedIds) {
+      const found = byId.get(id);
+      if (found) {
+        reordered.push(found);
+        byId.delete(id);
+      }
+    }
+    for (const rest of byId.values()) {
+      reordered.push(rest);
+    }
+    items = reordered;
+  }
+
+  if (Array.isArray(payload.selectedIds)) {
+    const selectedSet = new Set(payload.selectedIds.map((id) => String(id)));
+    items = items.map((it) => ({ ...it, selected: selectedSet.has(it.id) }));
+  }
+
+  items = items.map((it, idx) => ({ ...it, order: idx }));
+
+  const updated = {
+    date: existing.date || date,
+    minguo_date: existing.minguo_date || '',
+    transcript_updated_at: existing.transcript_updated_at || null,
+    model: existing.model || null,
+    provider: existing.provider || null,
+    updated_at: new Date().toISOString(),
+    items,
+  };
+  await writeJsonAtomic(getNewsItemsPath(date), updated);
+  return updated;
+}
+
+function buildLocatePageItemsPrompt({ date, paperName, edition, entries }) {
+  const listText = entries
+    .map((e, i) => `${i + 1}. id="${e.item.id}" | 标题：${e.item.title}\n   摘要：${e.item.summary}`)
+    .join('\n');
+
+  return [
+    `图上叠加了红色 0~1000 标尺网格（横轴 x100~x900 从左到右、纵轴 y100~y900 从上到下，另有虚线边标 x50/x950/y50/y950）。`,
+    `请读取这张 ${date} 《${paperName}》${edition} 版面图，对照红色网格刻度，逐一给出以下条目在图上的精确矩形边界 box_2d = [ymin, xmin, ymax, xmax]（0~1000 整数）：`,
+    '重要排印提示：民国竖排老报的大字标题通常在该条报道最右侧（贴近右页边时往往在 x=920~985），正文在标题左侧，请把右侧大字标题和左侧对应正文一起完整框入，尽量不要截断文字。',
+    '',
+    '待定位条目：',
+    listText,
+    '',
+    '只输出严格合法的 JSON 数组，每项形如 {"id": "item_01", "box_2d": [ymin, xmin, ymax, xmax]}；若某条确实不在本页上请忽略该项。',
+  ].join('\n');
+}
+
+function parseLocateJson(rawText) {
+  let cleaned = String(rawText || '').trim();
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(cleaned);
+  if (fenceMatch) cleaned = fenceMatch[1].trim();
+  let parsed = [];
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const arrMatch = /\[[\s\S]*\]/.exec(cleaned);
+    if (!arrMatch) return [];
+    try {
+      parsed = JSON.parse(arrMatch[0]);
+    } catch {
+      return [];
+    }
+  }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.items)
+      ? parsed.items
+      : [];
+  return list.filter((row) => row?.id && Array.isArray(row?.box_2d) && row.box_2d.length === 4);
+}
+
+/**
+ * 阶段 2.5：为已拆条的新闻条目在原报版面图上定位坐标并裁剪独立区块截图（output/clips/<date>/）
+ * @param {string} date
+ * @param {{ force?: boolean, onlySelected?: boolean }} options
+ */
+export async function locateDateNewsClips(date, options = {}) {
+  const existing = await loadDateNewsItems(date);
+  if (!existing || !Array.isArray(existing.items) || existing.items.length === 0) {
+    throw new Error(`尚未解析 ${date} 的新闻条目，请先执行「AI 拆条与重要度评分」。`);
+  }
+
+  const outputDir = getOutputDir();
+  const metaPath = path.join(outputDir, `${date}_meta.json`);
+  if (!(await fileExists(metaPath))) {
+    throw new Error(`未找到 ${date} 的元数据文件（${metaPath}）。`);
+  }
+  const meta = await readJson(metaPath);
+  const pageImageMap = new Map();
+  for (const p of meta.papers || []) {
+    if (!p?.paper_name || !p?.image_path) continue;
+    pageImageMap.set(`${p.paper_name}::${p.edition || '第1版'}`, p.image_path);
+  }
+
+  const clipsDir = path.join(outputDir, 'clips', date);
+  const onlySelected = Boolean(options.onlySelected);
+  const force = Boolean(options.force);
+  const items = existing.items.map((it) => ({
+    ...it,
+    sources: Array.isArray(it.sources) ? it.sources.map((s) => ({ ...s })) : [],
+  }));
+
+  const pageGroups = new Map();
+  let skippedCount = 0;
+
+  for (const item of items) {
+    if (onlySelected && !item.selected) continue;
+    for (let sIdx = 0; sIdx < item.sources.length; sIdx += 1) {
+      const src = item.sources[sIdx];
+      const pageKey = `${src.paper_name}::${src.edition || '第1版'}`;
+      const imagePath = pageImageMap.get(pageKey);
+      if (!imagePath || !(await fileExists(imagePath))) continue;
+
+      if (!force && src.clip_file && (await fileExists(path.join(clipsDir, src.clip_file)))) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (!pageGroups.has(pageKey)) {
+        pageGroups.set(pageKey, {
+          paperName: src.paper_name,
+          edition: src.edition || '第1版',
+          imagePath,
+          entries: [],
+        });
+      }
+      pageGroups.get(pageKey).entries.push({ item, sourceIdx: sIdx, source: src });
+    }
+  }
+
+  if (pageGroups.size === 0) {
+    return { date, locatedCount: 0, skippedCount, itemsData: existing };
+  }
+
+  const gridMap = await ensureGridOverlayImages(
+    Array.from(pageGroups.values()).map((g) => g.imagePath)
+  );
+
+  const groups = Array.from(pageGroups.values());
+  const concurrency = Math.max(1, Math.min(3, Number(options.concurrency) || 3));
+  let cursor = 0;
+  let locatedCount = 0;
+
+  const workers = Array.from({ length: Math.min(concurrency, groups.length) }, async () => {
+    while (cursor < groups.length) {
+      const group = groups[cursor++];
+      const absImage = path.resolve(group.imagePath);
+      const gridPath = gridMap.get(absImage);
+      if (!gridPath) continue;
+
+      const gridB64 = (await fs.readFile(gridPath)).toString('base64');
+      const prompt = buildLocatePageItemsPrompt({
+        date,
+        paperName: group.paperName,
+        edition: group.edition,
+        entries: group.entries,
+      });
+
+      logger.info(
+        `[阶段 2.5 定位裁剪] 正在定位 ${date} 《${group.paperName}》${group.edition} 上的 ${group.entries.length} 条新闻块...`
+      );
+
+      const { text } = await callVisionLlm({
+        systemPrompt: '你是精确的民国报刊坐标标定员，请严格对照图中红色 x/y 刻度读数，只输出合法 JSON 数组。',
+        temperature: 0.05,
+        label: `版块定位 [${date} 《${group.paperName}》${group.edition}]`,
+        contentParts: [
+          { type: 'text', text: prompt },
+          { type: 'image', mimeType: 'image/jpeg', base64: gridB64 },
+        ],
+      });
+
+      const located = parseLocateJson(text);
+      const byId = new Map(located.map((r) => [String(r.id).trim(), r.box_2d]));
+
+      for (const entry of group.entries) {
+        const box2d = byId.get(entry.item.id);
+        if (!box2d) continue;
+        const clipFile = `${entry.item.id}_${entry.sourceIdx}.jpg`;
+        const outPath = path.join(clipsDir, clipFile);
+        try {
+          const cropped = await cropNewsClip({
+            imagePath: group.imagePath,
+            box2d,
+            outPath,
+          });
+          entry.source.box_2d = cropped.box2d;
+          entry.source.clip_file = clipFile;
+          entry.source.clip_url = `/clips/${date}/${clipFile}`;
+          locatedCount += 1;
+        } catch (err) {
+          logger.warn(`裁剪 ${entry.item.id} (${group.paperName}${group.edition}) 失败：${err.message}`);
+        }
+      }
+    }
+  });
+
+  await Promise.all(workers);
+
+  const updated = {
+    date: existing.date || date,
+    minguo_date: existing.minguo_date || '',
+    transcript_updated_at: existing.transcript_updated_at || null,
+    model: existing.model || null,
+    provider: existing.provider || null,
+    updated_at: new Date().toISOString(),
+    items,
+  };
+  await writeJsonAtomic(getNewsItemsPath(date), updated);
+  logger.success(
+    `[阶段 2.5 定位裁剪] ${date} 完成：新裁剪 ${locatedCount} 个新闻块（复用跳过 ${skippedCount} 个）`
+  );
+
+  return {
+    date,
+    locatedCount,
+    skippedCount,
+    itemsData: { path: getNewsItemsPath(date), ...updated },
+  };
+}
+
+function formatSelectedItemsForDigest(items) {
+  return items
+    .map((item, idx) => {
+      const srcStr =
+        Array.isArray(item.sources) && item.sources.length > 0
+          ? item.sources.map((s) => `《${s.paper_name}》${s.edition || '第1版'}`).join('、')
+          : '出处见原报';
+      return `${idx + 1}. [${item.category} | 重要度 ${item.importance}/5] ${item.title}（出处：${srcStr}）\n   事实摘要：${item.summary}`;
+    })
+    .join('\n\n');
+}
+
+const DEFAULT_DIGEST_SYSTEM_PROMPT = [
+  '你是《百年前的今天》栏目的资深新闻主笔，严格采用《新闻联播》式的正式新闻播报体裁，以客观、庄重、简练、准确的标准书面语撰写当日百年前的重大历史新闻与经济民生动态。',
+  '写作铁律：',
+  '1. **《新闻联播》正式新闻体与事件直述（最高优先级）**：',
+  '   - 每条新闻必须直接以事件当事方（人物、部队、政府部门、银行、机构、商号）为主语，写清“何人/何机构在何地发生了何事、采取何举措或取得何进展”，讲清时间、地点、行动与关键数据；',
+  '   - **严禁**出现“《XX报》第X版报道/载/刊……”“据《XX报》第X版消息”“该版记载”“内容涉及……”“……等事件”等目录式转述腔，报刊来源一律只用半角/全角括号附于句末，格式严格为：`（《报纸名》第X版）`。',
+  '   - 反例：《大公报》第2版报道了孙传芳赴济南以及汉口罢工的相关事宜。',
+  '   - 正例：孙传芳七日抵达济南会晤张宗昌，双方就合力应对北伐军战事进行军事磋商（《申报》第3版）；汉口租界工人举行罢工，期间发生外人开枪致工人伤亡事件（《晨报》第2版）。',
+  '2. **权威庄重，零点评、零对比、零煽情**：',
+  '   - 保持国家台正式新闻的克制口吻，**严禁**制造地域或议题对比（如“一边…一边…”“北方打仗而上海却…”“反差感”“歌舞升平”等），严禁网络热词、口语化感叹或编者元评论（如“写得很具体”“可见当时…”“站在历史十字路口”等）。',
+  '3. **重大政军外交与金融商业民生并重**：时政、军事、外交要闻与银行公告、工商金融、社会民生事实均应客观并列，不偏废亦不拔高。',
+  '4. **严格忠实已选定条目，绝不杜撰**：仅依据输入核定的条目事实与出处进行编排，逐条覆盖所选条目，不遗漏也不增补未见于材料的细节或虚构报纸版次；正文中不出现“[?]”或校对说明。',
+].join('\n');
+
+const DEFAULT_DIGEST_USER_PROMPTS = {
+  xiaohongshu: [
+    '请严格仅根据下方提供的 {{date}}{{minguoDateLabel}} {{papersLabel}} 已核定事实材料，按《新闻联播》正式新闻通稿规范撰写一篇《百年前的今天》每日新闻公报：',
+    '请严格使用如下 Markdown 小节标题与顺序输出：',
+    '### 3个备选推文标题',
+    '（仅输出 1. 2. 3. 共3行正式新闻标题，第1条作核心主标题，不超过22字；直接陈述当日核心人/事/决策/数据，采用庄重书面语，严禁煽情词、对比句式或空泛大词）',
+    '### 卷首导语',
+    '（采用新闻联播提要口吻，平实凝练综述当日2~3项核心动态与要闻，直接以当事方为主语，严禁出现“今日各报刊载……”或对比句式，不超过85字）',
+    '### 时代背景速览',
+    '（以简明客观语言交代当日报道涉及人物的职务身份或相关机构背景，不超过75字，不抒情、不重复导语）',
+    '### 今日要闻',
+    '（按输入所选条目顺序逐条写成正式新闻短讯：每条配简洁新闻小标题，正文直接陈述“何人/何机构在何地发生了何事”，严禁“某报几版报道了某事”或“内容涉及……”，每条不超过95字，仅在句末用括号标明出处 `（《报纸名》第X版）`）',
+    '### 推荐配图顺序与话题标签',
+    '（列出建议配图对应的《报纸名》第X版及条目名称，附 #百年前的今天 等 5~8 个事实向标签）',
+    '### 封面关键词',
+    '（仅输出1行纯文本，不要加反引号或引号，用“ · ”分隔2个当天独有的具体4~6字实词，例如：英对华宣言 · 奉军南下入豫，禁用空泛大词或对比词）',
+  ].join('\n'),
+  x: [
+    '请严格仅根据下方提供的 {{date}}{{minguoDateLabel}} {{papersLabel}} 已核定事实材料，按《新闻联播》正式新闻通稿规范撰写一篇适合发布为 X (Twitter) 长文的《百年前的今天》每日新闻公报：',
+    '请严格使用如下 Markdown 小节标题与顺序输出：',
+    '### 3个备选推文标题',
+    '（仅输出 1. 2. 3. 共3行正式新闻标题，第1条作长文主标题；庄重概括当日2~3项核心政军、外交或金融民生事实，严禁对比反差句式或空泛大词）',
+    '### 卷首导语',
+    '（采用新闻联播提要口吻，平实直陈当日2~4项主要动态，以事件当事方为主语，不写“今日各报载……”之类转述套话，不加价值评判）',
+    '### 时代背景速览',
+    '（纯事实补充当日见报主要人物职务与涉事机构背景，避免重复卷首导语）',
+    '## 一、今日要闻',
+    '（按输入所选条目顺序逐条写成完整清晰的正式新闻段落，每条配简明新闻小标题；写清人物、时间、地点、行动、电文或公告内容与关键数字，严禁“《XX报》第X版载/报道……”“内容涉及……”“……等事件”，出处仅以括号附在句末：`（《报纸名》第X版）`）',
+    '## 二、其余简讯与社会公告',
+    '（如材料中仍有补充简讯、地方专电或商号启事，直接以正式新闻体陈述并于句末附 `（《报纸名》第X版）`；若所选条目已全部在上方写完，可省略本节）',
+    '### 封面关键词',
+    '（仅输出1行纯文本，不要加反引号或引号，用“ · ”分隔2个当天独有的具体实词，每词4~6字，例如：英对华宣言 · 奉军南下入豫）',
+  ].join('\n'),
+};
+
+export function normalizeDigestStyle(style) {
+  return style === 'x' ? 'x' : 'xiaohongshu';
+}
+
+function getPromptConfigPath() {
+  return path.resolve(process.cwd(), process.env.DIGEST_PROMPT_PATH || './data/digest_prompts.json');
+}
+
+export function getDefaultDigestPrompts() {
+  return {
+    systemPrompt: DEFAULT_DIGEST_SYSTEM_PROMPT,
+    userPrompts: { ...DEFAULT_DIGEST_USER_PROMPTS },
+    defaultMaxImages: 8,
+    defaultTemperature: 0.3,
+  };
+}
+
+export async function loadDigestPromptConfig() {
+  const defaults = getDefaultDigestPrompts();
+  const cfgPath = getPromptConfigPath();
+  if (!(await fileExists(cfgPath))) {
+    return {
+      ...defaults,
+      isCustomized: false,
+      updatedAt: null,
+      defaults,
+    };
+  }
+  try {
+    const saved = await readJson(cfgPath);
+    return {
+      systemPrompt:
+        typeof saved?.systemPrompt === 'string' && saved.systemPrompt.trim()
+          ? saved.systemPrompt
+          : defaults.systemPrompt,
+      userPrompts: {
+        xiaohongshu:
+          typeof saved?.userPrompts?.xiaohongshu === 'string' &&
+          saved.userPrompts.xiaohongshu.trim()
+            ? saved.userPrompts.xiaohongshu
+            : defaults.userPrompts.xiaohongshu,
+        x:
+          typeof saved?.userPrompts?.x === 'string' && saved.userPrompts.x.trim()
+            ? saved.userPrompts.x
+            : defaults.userPrompts.x,
+      },
+      defaultMaxImages:
+        Number(saved?.defaultMaxImages) >= 1 && Number(saved?.defaultMaxImages) <= 16
+          ? Number(saved.defaultMaxImages)
+          : defaults.defaultMaxImages,
+      defaultTemperature:
+        Number.isFinite(Number(saved?.defaultTemperature)) &&
+        Number(saved?.defaultTemperature) >= 0 &&
+        Number(saved?.defaultTemperature) <= 1.5
+          ? Number(saved.defaultTemperature)
+          : defaults.defaultTemperature,
+      isCustomized: true,
+      updatedAt: saved?.updatedAt || null,
+      defaults,
+    };
+  } catch {
+    return {
+      ...defaults,
+      isCustomized: false,
+      updatedAt: null,
+      defaults,
+    };
+  }
+}
+
+export async function saveDigestPromptConfig(payload = {}) {
+  const current = await loadDigestPromptConfig();
+  const systemPrompt = String(payload.systemPrompt ?? current.systemPrompt ?? '').trim();
+  if (!systemPrompt) {
+    throw new Error('System Prompt 不能为空');
+  }
+  const xiaohongshu = String(
+    payload.userPrompts?.xiaohongshu ??
+      payload.userPromptXiaohongshu ??
+      current.userPrompts.xiaohongshu ??
+      ''
+  ).trim();
+  const x = String(
+    payload.userPrompts?.x ?? payload.userPromptX ?? current.userPrompts.x ?? ''
+  ).trim();
+  if (!xiaohongshu || !x) {
+    throw new Error('User Prompt 模板不能为空');
+  }
+  const defaultMaxImages = Math.max(
+    1,
+    Math.min(16, Number(payload.defaultMaxImages ?? current.defaultMaxImages) || 8)
+  );
+  const rawTemp = Number(payload.defaultTemperature ?? current.defaultTemperature);
+  const defaultTemperature = Number.isFinite(rawTemp)
+    ? Math.max(0, Math.min(1.5, rawTemp))
+    : 0.3;
+
+  const toSave = {
+    systemPrompt,
+    userPrompts: { xiaohongshu, x },
+    defaultMaxImages,
+    defaultTemperature,
+    updatedAt: new Date().toISOString(),
+  };
+  await writeJsonAtomic(getPromptConfigPath(), toSave);
+  return loadDigestPromptConfig();
+}
+
+export async function resetDigestPromptConfig() {
+  const cfgPath = getPromptConfigPath();
+  if (await fileExists(cfgPath)) {
+    await fs.unlink(cfgPath);
+  }
+  return loadDigestPromptConfig();
+}
+
+export function renderDigestPromptTemplate(template, vars = {}) {
+  const minguoDate = String(vars.minguoDate || '').trim();
+  const minguoDateLabel = minguoDate ? `（${minguoDate}）` : '';
+  const paperNames = Array.isArray(vars.paperNames) ? vars.paperNames : [];
+  const papersLabel = vars.papersLabel || paperNames.map((n) => `《${n}》`).join('、');
+  const map = {
+    '{{date}}': String(vars.date || ''),
+    '{{minguoDate}}': minguoDate,
+    '{{minguoDateLabel}}': minguoDateLabel,
+    '{{papersLabel}}': papersLabel,
+    '{{event}}': String(vars.event || ''),
+    '{{sourceText}}': String(vars.sourceText || ''),
+  };
+  let out = String(template || '');
+  for (const [token, val] of Object.entries(map)) {
+    out = out.split(token).join(val);
+  }
+  return out;
+}
+
+export async function previewDigestSelection(date, maxImages = 8) {
+  const outputDir = getOutputDir();
+  const metaPath = path.join(outputDir, `${date}_meta.json`);
+  if (!(await fileExists(metaPath))) {
+    throw new Error(`未找到 ${date} 的元数据文件，请先抓取该日期报纸。`);
+  }
+  const meta = await readJson(metaPath);
+  const allPapers = Array.isArray(meta.papers) ? meta.papers : [];
+  const limit = Math.max(1, Math.min(16, Number(maxImages) || 8));
+  const selected = selectBalancedEditions(allPapers, limit);
+  const paperNames = [...new Set(selected.map((p) => p.paper_name))];
+  const transcript = await loadDateTranscript(date);
+  const cachedKeys = new Set((transcript?.pages || []).map((p) => p.key).filter(Boolean));
+  const cachedCount = selected.filter((item) => cachedKeys.has(getPageTranscriptKey(item))).length;
+  const newsItems = await loadDateNewsItems(date);
+  const selectedItemCount = Array.isArray(newsItems?.items)
+    ? newsItems.items.filter((it) => it.selected).length
+    : 0;
+  return {
+    date,
+    minguoDate: meta.minguo_date || '',
+    event: meta.event || '',
+    totalAvailable: allPapers.length,
+    paperNames,
+    selected: selected.map((item) => ({
+      paper_name: item.paper_name,
+      edition: item.edition || '第1版',
+      edition_number: Number(item.edition_number) || 1,
+    })),
+    transcript: {
+      exists: Boolean(transcript),
+      path: transcript?.path || null,
+      cached_count: cachedCount,
+      total_selected: selected.length,
+      cached_total_pages: transcript?.pages?.length || 0,
+      updated_at: transcript?.updated_at || null,
+    },
+    news_items: {
+      exists: Boolean(newsItems),
+      total_count: newsItems?.items?.length || 0,
+      selected_count: selectedItemCount,
+      updated_at: newsItems?.updated_at || null,
+    },
+  };
+}
+
+export async function saveManualHundredYearsDigest(date, markdownContent, options = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) {
+    throw new Error('请提供有效的 YYYY-MM-DD 日期');
+  }
+  const clean = String(markdownContent || '').trim();
+  if (!clean) {
+    throw new Error('汇总稿正文不能为空');
+  }
+  const outputDir = getOutputDir();
+  await ensureDir(outputDir);
+  const markdownPath = path.join(outputDir, `${date}_百年前的今天_汇总稿.md`);
+  const fullContent = `${clean}\n`;
+  await fs.writeFile(markdownPath, fullContent, 'utf-8');
+  logger.success(`《百年前的今天》手动采纳汇总稿已保存至：${markdownPath}`);
+
+  let xhsCover = null;
+  try {
+    xhsCover = await generateXhsCover(date, {
+      digestMarkdown: fullContent,
+      force: true,
+      promptOnly: Boolean(options.skipCoverImage),
+    });
+  } catch (err) {
+    logger.warn(`自动生成小红书封面头图失败（汇总稿已保存）：${err.message}`);
+  }
+
+  return { markdownPath, content: fullContent, xhsCover };
+}
+
+async function buildRecentDigestsHint(targetDate, outputDir, lookbackCount = 3) {
+  if (!(await fileExists(outputDir))) return '';
+  const files = await fs.readdir(outputDir).catch(() => []);
+  const prevDates = files
+    .map((f) => /^(\d{4}-\d{2}-\d{2})_百年前的今天_汇总稿\.md$/.exec(f)?.[1])
+    .filter((d) => d && d < targetDate)
+    .sort((a, b) => b.localeCompare(a))
+    .slice(0, lookbackCount);
+
+  if (prevDates.length === 0) return '';
+
+  const hints = [];
+  for (const prevDate of prevDates) {
+    const md = await fs
+      .readFile(path.join(outputDir, `${prevDate}_百年前的今天_汇总稿.md`), 'utf-8')
+      .catch(() => '');
+    if (!md) continue;
+    const titleMatch =
+      /^#{1,4}\s*.*备选.*标题[^\r\n]*\r?\n+1\.\s*(?:\*\*)?([^\r\n*]+)(?:\*\*)?/m.exec(md) ||
+      /^\s*1\.\s+\*\*《?([^*\r\n》]+?)》?\*\*/m.exec(md);
+    const title = titleMatch ? titleMatch[1].replace(/^《|》$/g, '').trim() : '';
+    const kws = extractCoverKeywords(md, title);
+    if (title || kws.length) {
+      hints.push(`- ${prevDate}：主标题「${title || '无'}」，封面关键词「${kws.join(' · ')}」`);
+    }
+  }
+
+  if (hints.length === 0) return '';
+  return [
+    '',
+    '【近期已发标题与关键词（请务必避开相同句式、相同宏观角度与重复词，今天只写今日的新进展与新切片）】',
+    ...hints,
+  ].join('\n');
+}
+
+/**
+ * 综合同一天多份报纸的多张版面（如 1~4 版）生成《百年前的今天》跨报每日新闻汇总稿
+ * @param {string} date - YYYY-MM-DD
+ * @param {{ style?: 'xiaohongshu'|'x', maxImages?: number, temperature?: number, systemPrompt?: string, userPrompt?: string, previewOnly?: boolean }} options
+ */
+export async function generateHundredYearsDigest(date, options = {}) {
+  const promptConfig = await loadDigestPromptConfig();
+  const style = normalizeDigestStyle(options.style);
+  const maxImages = Math.max(
+    1,
+    Math.min(16, Number(options.maxImages ?? promptConfig.defaultMaxImages) || 8)
+  );
+  const rawTemp = Number(options.temperature ?? promptConfig.defaultTemperature);
+  const temperature = Number.isFinite(rawTemp) ? Math.max(0, Math.min(1.5, rawTemp)) : 0.3;
+  const previewOnly = Boolean(options.previewOnly);
+  const cfg = resolveLlmConfig();
+
+  const outputDir = getOutputDir();
+  const metaPath = path.join(outputDir, `${date}_meta.json`);
+  if (!(await fileExists(metaPath))) {
+    throw new Error(`未找到 ${date} 的元数据文件（${metaPath}），请先抓取该日期报纸。`);
+  }
+
+  const meta = await readJson(metaPath);
+  const allPapers = Array.isArray(meta.papers) ? meta.papers : [];
+  const selected = selectBalancedEditions(allPapers, maxImages);
+  if (selected.length === 0) {
+    throw new Error(`${date} 尚无可用的已下载版面图片。`);
+  }
+
+  const ocrResult = await ensureDateTranscript(date, selected, {
+    force: Boolean(options.forceOcr),
+    minguoDate: meta.minguo_date || '',
+  });
+  let usedImages = ocrResult.pages.map((p) => `${p.paper_name} ${p.edition || '第1版'}`);
+  if (usedImages.length === 0) {
+    throw new Error(`${date} 的版面图片文件在磁盘中不存在，请重新抓取。`);
+  }
+
+  let sourceText = '';
+  let sourceMode = 'raw_transcript';
+  let selectedItemsCount = 0;
+  let itemsPath = null;
+  let chosenItems = [];
+  let paperNames = [...new Set(ocrResult.pages.map((p) => p.paper_name))];
+
+  if (options.useCuratedItems !== false) {
+    let itemsData = await loadDateNewsItems(date);
+    if (!itemsData && !Array.isArray(options.selectedItemIds)) {
+      const parsed = await extractDateNewsItems(date, {
+        maxImages,
+        force: false,
+        forceOcr: false,
+        enableFallback: options.enableFallback !== false,
+      });
+      itemsData = { path: parsed.itemsPath, items: parsed.items };
+    }
+
+    if (itemsData && Array.isArray(itemsData.items) && itemsData.items.length > 0) {
+      let chosen = [];
+      if (Array.isArray(options.selectedItemIds)) {
+        if (options.selectedItemIds.length === 0) {
+          throw new Error('请至少勾选 1 条新闻后再生成汇总稿。');
+        }
+        const byId = new Map(itemsData.items.map((it) => [it.id, it]));
+        chosen = options.selectedItemIds.map((id) => byId.get(id)).filter(Boolean);
+        if (chosen.length === 0) {
+          throw new Error('未找到匹配的已选新闻条目，请刷新条目列表后重试。');
+        }
+      } else {
+        chosen = itemsData.items
+          .filter((it) => it.selected)
+          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        if (chosen.length === 0) {
+          chosen = itemsData.items.slice(0, 6);
+        }
+      }
+
+      chosenItems = chosen;
+      sourceMode = 'curated_items';
+      selectedItemsCount = chosen.length;
+      itemsPath = itemsData.path || getNewsItemsPath(date);
+      sourceText = formatSelectedItemsForDigest(chosen);
+
+      const citedSet = new Set();
+      const citedPapers = new Set();
+      for (const it of chosen) {
+        for (const src of it.sources || []) {
+          if (src?.paper_name) {
+            citedSet.add(`${src.paper_name} ${src.edition || '第1版'}`);
+            citedPapers.add(src.paper_name);
+          }
+        }
+      }
+      if (citedSet.size > 0) usedImages = [...citedSet];
+      if (citedPapers.size > 0) paperNames = [...citedPapers];
+    }
+  }
+
+  if (sourceMode === 'raw_transcript') {
+    sourceText = formatTranscriptForDigest(ocrResult.pages, date);
+  }
+
+  const templateVars = {
+    date,
+    minguoDate: meta.minguo_date || '',
+    paperNames,
+    event: meta.event || '',
+    sourceText,
+  };
+  const systemTemplate =
+    typeof options.systemPrompt === 'string' && options.systemPrompt.trim()
+      ? options.systemPrompt.trim()
+      : promptConfig.systemPrompt;
+  const userTemplate =
+    typeof options.userPrompt === 'string' && options.userPrompt.trim()
+      ? options.userPrompt.trim()
+      : promptConfig.userPrompts[style];
+
+  const systemPrompt = renderDigestPromptTemplate(systemTemplate, templateVars);
+  let baseUserPrompt = renderDigestPromptTemplate(userTemplate, templateVars);
+  if (!userTemplate.includes('{{sourceText}}')) {
+    const materialHeader =
+      sourceMode === 'curated_items'
+        ? `【已选定新闻条目清单（共 ${selectedItemsCount} 条，请按此顺序逐条客观整理成稿，不遗漏也不引入未选条目）】`
+        : `【已转录版面文字材料（共 ${usedImages.length} 版，以下为纯客观原文摘录，请严格仅基于以下材料整理，绝不杜撰）】`;
+    baseUserPrompt = [baseUserPrompt, '', materialHeader, '', sourceText].join('\n');
+  }
+  const recentHint = await buildRecentDigestsHint(date, outputDir, 3);
+  const userPrompt = recentHint ? `${baseUserPrompt}\n${recentHint}` : baseUserPrompt;
+
+  const textModelName = (process.env.LLM_TEXT_MODEL || '').trim() || cfg.model;
+  const ocrNote =
+    sourceMode === 'curated_items'
+      ? `阶段三定稿 · 基于 ${selectedItemsCount} 条精选条目（纯文本）`
+      : ocrResult.ocrStats.reusedCache
+        ? `纯文本生成 · 复用 ${ocrResult.ocrStats.cachedPages} 版文字缓存`
+        : `阶段一新识图 ${ocrResult.ocrStats.freshlyOcrdPages} 版 + 复用 ${ocrResult.ocrStats.cachedPages} 版`;
+
+  logger.info(
+    `[阶段三汇稿] 正在调用 ${cfg.provider} (${textModelName}) 为 ${date} 生成《百年前的今天》${
+      previewOnly ? '测试预览稿' : '汇总稿'
+    }（风格：${style} | ${ocrNote}）...`
+  );
+
+  const startMs = Date.now();
+  const { text: rawDigestBody, usage, model, provider } = await callTextLlm({
+    systemPrompt,
+    userPrompt,
+    temperature,
+    label: `百年前的今天纯文本${previewOnly ? '测试' : '汇总稿'} [${date}]`,
+  });
+  let digestBody = rawDigestBody;
+  let proofreadInfo = null;
+  if (options.skipProofread !== true) {
+    proofreadInfo = await proofreadDigest({
+      date,
+      minguoDate: meta.minguo_date || '',
+      draftMarkdown: digestBody,
+      items: chosenItems,
+      provider: options.proofreadProvider,
+      saveReport: !previewOnly,
+    });
+    if (proofreadInfo?.revisedMarkdown) {
+      digestBody = proofreadInfo.revisedMarkdown;
+    }
+  }
+  const elapsedMs = Date.now() - startMs;
+
+  const fullMarkdown = [
+    `# 百年前的今天：${date}${meta.minguo_date ? `（${meta.minguo_date}）` : ''}`,
+    '',
+    `- **采编报刊与版次**：${usedImages.join(' / ')}`,
+    `- **排版风格**：${style === 'x' ? 'X (Twitter) 长文' : '小红书短图文'}`,
+    `- **生成模型**：${model}`,
+    proofreadInfo ? `- **校对模型**：${proofreadInfo.provider}:${proofreadInfo.model}` : null,
+    `- **生成时间**：${new Date().toISOString()}`,
+    '',
+    '---',
+    '',
+    digestBody,
+    '',
+  ]
+    .filter((line) => line !== null)
+    .join('\n');
+
+  let markdownPath = null;
+  let xhsCover = null;
+  if (!previewOnly) {
+    await ensureDir(outputDir);
+    markdownPath = path.join(outputDir, `${date}_百年前的今天_汇总稿.md`);
+    await fs.writeFile(markdownPath, fullMarkdown, 'utf-8');
+    logger.success(`《百年前的今天》汇总稿已保存至：${markdownPath}`);
+    try {
+      xhsCover = await generateXhsCover(date, {
+        digestMarkdown: fullMarkdown,
+        force: true,
+        promptOnly: Boolean(options.skipCoverImage),
+      });
+    } catch (err) {
+      logger.warn(`自动生成小红书封面头图失败（汇总稿已保存）：${err.message}`);
+      xhsCover = buildXhsCoverPrompt({
+        date,
+        minguoDate: meta.minguo_date || '',
+        digestMarkdown: fullMarkdown,
+      });
+    }
+  } else {
+    xhsCover = buildXhsCoverPrompt({
+      date,
+      minguoDate: meta.minguo_date || '',
+      digestMarkdown: fullMarkdown,
+    });
+    logger.success(`Prompt 测试预览完成（耗时 ${(elapsedMs / 1000).toFixed(1)}s，未覆盖正式稿）`);
+  }
+
+  return {
+    markdownPath,
+    transcriptPath: ocrResult.transcriptPath,
+    itemsPath,
+    sourceMode,
+    selectedItemsCount,
+    ocrStats: ocrResult.ocrStats,
+    content: fullMarkdown,
+    usage: usage || null,
+    usedImages,
+    model,
+    provider,
+    proofread: proofreadInfo,
+    elapsedMs,
+    previewOnly,
+    renderedSystemPrompt: systemPrompt,
+    renderedUserPrompt: userPrompt,
+    xhsCover,
+  };
+}
+
+/**
+ * 支持单独通过 CLI 对已有头版图片或指定日期元数据批量生成新闻速览 / 阶段一 OCR / 阶段二拆条 / 阶段三汇稿
+ */
+async function runCli() {
+  const { values } = parseArgs({
+    options: {
+      image: { type: 'string' },
+      meta: { type: 'string' },
+      date: { type: 'string' },
+      ocr: { type: 'string' },
+      'parse-items': { type: 'string' },
+      'clip-items': { type: 'string' },
+      digest: { type: 'string' },
+      style: { type: 'string', default: 'xiaohongshu' },
+      'max-images': { type: 'string' },
+      'force-ocr': { type: 'boolean', default: false },
+      'force-items': { type: 'boolean', default: false },
+      'force-knowledge': { type: 'boolean', default: false },
+      'force-clips': { type: 'boolean', default: false },
+      'only-selected': { type: 'boolean', default: false },
+      'no-fallback': { type: 'boolean', default: false },
+      'no-proofread': { type: 'boolean', default: false },
+      'proofread-provider': { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+    allowPositionals: false,
+  });
+
+  if (values.help) {
+    console.log(`
+用法:
+  node src/summarizer.js --ocr <YYYY-MM-DD> [--max-images 8] [--force-ocr]                 # 阶段一：仅提取并缓存当日各版面纯文字
+  node src/summarizer.js --parse-items <YYYY-MM-DD> [--max-images 8] [--force-items] [--no-fallback] # 阶段二：知识锚定拆条与补充报核验
+  node src/summarizer.js --clip-items <YYYY-MM-DD> [--only-selected] [--force-clips]        # 阶段2.5：定位新闻块并裁剪独立截图
+  node src/summarizer.js --digest <YYYY-MM-DD> [--style xiaohongshu|x] [--no-proofread] [--proofread-provider auto|codex|deepseek] # 阶段三：新闻联播体成稿+跨模型校对
+  node src/summarizer.js --date <YYYY-MM-DD>                                               # 为当日每张图片单独生成速览
+  node src/summarizer.js --image <图片路径> [--meta <meta.json路径>]
+`);
+    return;
+  }
+
+  if (values.ocr) {
+    const res = await transcribeDatePages(values.ocr, {
+      maxImages: values['max-images'] ? Number(values['max-images']) : undefined,
+      force: Boolean(values['force-ocr']),
+    });
+    logger.success(
+      `OCR 文字档案已就绪：${res.transcriptPath}（共 ${res.ocrStats.totalPages} 版，本次新识别 ${res.ocrStats.freshlyOcrdPages} 版）`
+    );
+    return;
+  }
+
+  if (values['parse-items']) {
+    const res = await extractDateNewsItems(values['parse-items'], {
+      maxImages: values['max-images'] ? Number(values['max-images']) : undefined,
+      force: Boolean(values['force-items']),
+      forceOcr: Boolean(values['force-ocr']),
+      forceKnowledge: Boolean(values['force-knowledge']),
+      enableFallback: !values['no-fallback'],
+    });
+    const selectedCount = res.items.filter((it) => it.selected).length;
+    logger.success(
+      `新闻条目解析完成：${res.itemsPath}（共 ${res.items.length} 条，默认预选 ${selectedCount} 条，缓存复用：${res.reusedCache}）`
+    );
+    return;
+  }
+
+  if (values['clip-items']) {
+    const res = await locateDateNewsClips(values['clip-items'], {
+      force: Boolean(values['force-clips']),
+      onlySelected: Boolean(values['only-selected']),
+    });
+    logger.success(
+      `新闻块裁剪完成 [${res.date}]：新裁剪 ${res.locatedCount} 张，复用 ${res.skippedCount} 张`
+    );
+    return;
+  }
+
+  if (values.digest) {
+    await generateHundredYearsDigest(values.digest, {
+      style: normalizeDigestStyle(values.style),
+      maxImages: values['max-images'] ? Number(values['max-images']) : undefined,
+      forceOcr: Boolean(values['force-ocr']),
+      enableFallback: !values['no-fallback'],
+      skipProofread: Boolean(values['no-proofread']),
+      proofreadProvider: values['proofread-provider'],
+    });
+    return;
+  }
+
+  if (values.image) {
+    let metaData = {};
+    if (values.meta) {
+      metaData = await readJson(path.resolve(values.meta));
+    }
+    await generateDailyBrief(values.image, metaData);
+    return;
+  }
+
+  if (values.date) {
+    const metaPath = path.join(getOutputDir(), `${values.date}_meta.json`);
+    const meta = await readJson(metaPath);
+    const papers = Array.isArray(meta.papers) ? meta.papers : [];
+    if (papers.length === 0) {
+      throw new Error(`${metaPath} 中未包含任何已抓取的报纸记录。`);
+    }
+    for (const paper of papers) {
+      await generateDailyBrief(paper.image_path, {
+        ...meta,
+        paperName: paper.paper_name,
+        source_url: paper.source_url,
+        mime_type: paper.mime_type,
+      });
+    }
+    return;
+  }
+
+  throw new Error('请指定 --image <图片路径> 或 --date <YYYY-MM-DD>，使用 --help 查看说明。');
+}
+
+if (isDirectRun(import.meta.url)) {
+  runCli().catch((error) => {
+    logger.error(`摘要生成失败：${error.message}`);
+    process.exit(1);
+  });
+}

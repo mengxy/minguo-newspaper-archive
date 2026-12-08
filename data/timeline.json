@@ -1,0 +1,418 @@
+[
+  {
+    "date": "1911-10-10",
+    "event": "武昌起义爆发当日",
+    "target_papers": [
+      "申报",
+      "大公报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "unavailable_papers": [
+      "大公报"
+    ],
+    "completed_at": "2026-11-29T05:34:58.809Z"
+  },
+  {
+    "date": "1911-10-11",
+    "event": "湖北军政府成立（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:06:37.646Z"
+  },
+  {
+    "date": "1911-10-12",
+    "event": "武昌起义消息传至上海",
+    "target_papers": [
+      "申报",
+      "大公报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "unavailable_papers": [
+      "大公报"
+    ],
+    "completed_at": "2026-11-29T05:41:19.722Z"
+  },
+  {
+    "date": "1911-10-13",
+    "event": "武汉三镇光复与沪报连日急电（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:06:41.504Z"
+  },
+  {
+    "date": "1911-10-14",
+    "event": "清廷起用袁世凯督办鄂省军务（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:06:45.730Z"
+  },
+  {
+    "date": "1911-10-15",
+    "event": "鄂军战报与各省响应动向（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:06:53.450Z"
+  },
+  {
+    "date": "1911-10-16",
+    "event": "武昌起义后第六日沪上战局专电（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:06:59.763Z"
+  },
+  {
+    "date": "1911-10-17",
+    "event": "清军南下与汉口前线消息（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:07:06.343Z"
+  },
+  {
+    "date": "1911-10-18",
+    "event": "刘家庙战役激战消息（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:07:12.327Z"
+  },
+  {
+    "date": "1911-10-19",
+    "event": "长江沿线局势与外交动态（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:07:18.189Z"
+  },
+  {
+    "date": "1911-10-20",
+    "event": "鄂省军情与沪市金融风潮（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:07:23.273Z"
+  },
+  {
+    "date": "1911-10-21",
+    "event": "清廷筹饷备战与南方舆论（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:07:28.732Z"
+  },
+  {
+    "date": "1911-10-22",
+    "event": "湖南陕西率先响应起义独立（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:07:33.605Z"
+  },
+  {
+    "date": "1911-10-23",
+    "event": "江西九江起义光复（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:07:39.639Z"
+  },
+  {
+    "date": "1911-10-24",
+    "event": "湘陕赣光复后全国震动报道（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:07:47.051Z"
+  },
+  {
+    "date": "1911-10-25",
+    "event": "广州凤山被刺与资政院风波（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:07:52.966Z"
+  },
+  {
+    "date": "1911-10-26",
+    "event": "武汉保卫战与各方议和传闻（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:08:01.285Z"
+  },
+  {
+    "date": "1911-10-27",
+    "event": "清廷授袁世凯钦差大臣节制水陆各军（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:08:07.889Z"
+  },
+  {
+    "date": "1911-10-28",
+    "event": "阳夏战争胶着与北方兵变暗涌（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:08:11.565Z"
+  },
+  {
+    "date": "1911-10-29",
+    "event": "山西太原起义响应武昌（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:08:19.250Z"
+  },
+  {
+    "date": "1911-10-30",
+    "event": "云南重九起义与清廷下罪己诏（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:08:27.488Z"
+  },
+  {
+    "date": "1911-10-31",
+    "event": "十月末各省独立大势与汉口战火（辛亥连续追踪）",
+    "target_papers": [
+      "申报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "completed_at": "2026-11-29T06:08:31.353Z"
+  },
+  {
+    "date": "1912-01-01",
+    "event": "中华民国临时政府成立",
+    "target_papers": [
+      "申报",
+      "民立报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报"
+    ],
+    "unavailable_papers": [
+      "民立报"
+    ],
+    "completed_at": "2026-11-29T05:41:30.911Z"
+  },
+  {
+    "date": "1919-05-05",
+    "event": "五四运动爆发次日各大报头版报道",
+    "target_papers": [
+      "申报",
+      "晨报",
+      "大公报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报",
+      "晨报",
+      "大公报"
+    ],
+    "completed_at": "2026-11-29T05:41:45.186Z"
+  },
+  {
+    "date": "1926-07-09",
+    "event": "国民革命军誓师北伐",
+    "target_papers": [
+      "申报",
+      "大公报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报",
+      "大公报"
+    ],
+    "completed_at": "2026-11-29T05:41:55.857Z"
+  },
+  {
+    "date": "1931-09-19",
+    "event": "九一八事变爆发次日国内紧急报道",
+    "target_papers": [
+      "申报",
+      "大公报",
+      "益世报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报",
+      "大公报",
+      "益世报"
+    ],
+    "completed_at": "2026-11-29T05:42:31.867Z"
+  },
+  {
+    "date": "1936-12-13",
+    "event": "西安事变消息震惊全国",
+    "target_papers": [
+      "申报",
+      "大公报",
+      "益世报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报",
+      "大公报"
+    ],
+    "unavailable_papers": [
+      "益世报"
+    ],
+    "completed_at": "2026-11-29T05:43:02.665Z"
+  },
+  {
+    "date": "1937-07-08",
+    "event": "七七卢沟桥事变全面抗战爆发",
+    "target_papers": [
+      "申报",
+      "大公报",
+      "益世报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "申报",
+      "大公报",
+      "益世报"
+    ],
+    "completed_at": "2026-11-29T05:43:35.619Z"
+  },
+  {
+    "date": "1945-08-15",
+    "event": "日本宣布无条件投降抗战胜利",
+    "target_papers": [
+      "大公报",
+      "中央日报",
+      "新华日报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "大公报",
+      "中央日报",
+      "新华日报"
+    ],
+    "completed_at": "2026-11-29T05:44:35.568Z"
+  },
+  {
+    "date": "1949-04-24",
+    "event": "人民解放军解放南京",
+    "target_papers": [
+      "大公报",
+      "人民日报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "大公报",
+      "人民日报"
+    ],
+    "completed_at": "2026-11-29T05:45:09.689Z"
+  },
+  {
+    "date": "1949-10-01",
+    "event": "中华人民共和国开国大典",
+    "target_papers": [
+      "人民日报",
+      "大公报",
+      "光明日报"
+    ],
+    "status": "done",
+    "completed_papers": [
+      "人民日报",
+      "大公报"
+    ],
+    "unavailable_papers": [
+      "光明日报"
+    ],
+    "completed_at": "2026-11-29T05:45:26.170Z"
+  }
+]
