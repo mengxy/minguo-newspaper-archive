@@ -35,27 +35,45 @@ function formatVerifiedItemsForProofread(items = []) {
     .join('\n\n');
 }
 
-function buildProofreadPrompts({ date, minguoDate, draftMarkdown, items }) {
+function buildProofreadPrompts({ date, minguoDate, draftMarkdown, items, imagePaths = [] }) {
   const minguoLabel = minguoDate ? `（${minguoDate}）` : '';
+  const hasImages = Array.isArray(imagePaths) && imagePaths.length > 0;
   const systemPrompt = [
     '你是一位极其严谨的《新闻联播》级历史新闻资深编审与文字校对专家。',
     '你的任务是对另一位模型撰写的《百年前的今天》新闻通稿进行事实核查、体裁规范与措辞润色。',
     '核心核查标准：',
     '1. **事实与出处零差错**：逐条对照【已核定新闻条目】，核查人名、地名、机构名、官职、时间、数字以及括号内报纸出处 `（《XX报》第X版）` 是否与核定条目完全一致。严禁编造未出现的事实、人名、数字或报纸版次。',
+    hasImages
+      ? '   - **看图交叉核验**：若提供原报影印图片路径，请务必直接读取图片核对关键数字（如行情价格、兵力、日期）、人名（注意区分多姓合称如“寇田王”非单人“寇田玉”）、使节国别（如英使蓝浦森/蓝森）与地点，发现原条目因 OCR 误识或模型臆造导致的事实错误时，必须以原报图片为准在 revised_markdown 中直接纠正，并在 issues_found 中列出。'
+      : '',
     '2. **严格遵循《新闻联播》正式新闻体**：',
     '   - 语体庄重、简练、客观、权威，采用标准新闻播报书面语（讲清何人/何机构在何地发生了何事、产生何结果）。',
-    '   - **彻底清除“某报报道体”与目录腔**：绝不允许出现“《XX报》第X版报道/载/刊……”“据《XX报》称”“该版记载”“内容涉及……”“……等事件”等表达；必须改为直接叙事，将报纸出处仅以括号附在句末，格式为 `（《报纸名》第X版）`。',
+    '   - **彻底清除“某报报道体”与目录腔**：绝不允许出现“《XX报》第X版报道/载/刊……”“据《XX报》称”“该版记载”“内容涉及……”“……等事件”“相关事宜”“今日/本日核定新闻涉及……”等表达；必须改为直接叙事，将报纸出处仅以括号附在句末，格式为 `（《报纸名》第X版）`。',
+    '   - **相对时间折算**：正文与标题中的“昨日/今日/本月/下月”等相对时间应尽量按报道日期折算为明确日期（如“12月2日”“12月16日”）。',
     '   - 清除口语化表达、网感煽情词、夸张感叹（如“震撼”“竟然”“反差感”“彩蛋”）及“一边…一边…”等地域对比套话。',
-    '3. **完整保留 Markdown 结构**：必须保留并按原顺序输出以下小节标题：`### 3个备选推文标题`、`### 卷首导语`、`### 时代背景速览`、`### 今日要闻`、`### 推荐配图顺序与话题标签`、`### 封面关键词`（若原稿为 X 长文风格含 `## 一、今日要闻` / `## 二、其余简讯与社会公告`，亦保持对应标题层级）。',
+    '3. **完整保留 Markdown 结构**：必须保留并按原顺序输出以下小节标题：`### 3个备选推文标题`、`### 卷首导语`、`### 时代背景速览`、`### 今日要闻`、`### 推荐配图顺序与话题标签`、`### 封面关键词`（若原稿为 X 长文风格含 `## 一、今日要闻` / `## 二、其余简讯与社会公告`，亦保持对应标题层级）。`### 今日要闻` 下每条标题统一使用 `1. **标题**` 格式（序号在加粗外，标题末尾不加句号）。',
     '4. **输出格式**：严格只输出一个合法 JSON 对象，不要附加解释文字：',
     '   {"revised_markdown": "校对修订后的完整正文Markdown", "issues_found": ["问题1", "问题2"], "summary": "一句话校对结论"}',
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const imageSection = hasImages
+    ? [
+        '',
+        '【供交叉核验的原报影印图（请读取核对关键数字、人名、地名与版面事实）】',
+        ...imagePaths.map((p) => `- ${p}`),
+      ].join('\n')
+    : '';
 
   const userPrompt = [
-    `请校对以下 ${date}${minguoLabel} 《百年前的今天》新闻汇总稿正文（已去掉顶部元信息头），对照【已核定新闻条目】查验事实准确性、出处一致性与《新闻联播》正式新闻措辞：`,
+    `请校对以下 ${date}${minguoLabel} 《百年前的今天》新闻汇总稿正文（已去掉顶部元信息头），对照【已核定新闻条目】${
+      hasImages ? '与【原报影印图】' : ''
+    }查验事实准确性、出处一致性与《新闻联播》正式新闻措辞：`,
     '',
-    '【已核定新闻条目（唯一事实与出处依据）】',
+    '【已核定新闻条目（参考依据，若与原报影印图冲突则以原报图片为准）】',
     formatVerifiedItemsForProofread(items),
+    imageSection,
     '',
     '【待校对新闻稿正文】',
     draftMarkdown,
@@ -92,6 +110,110 @@ function parseProofreadJson(rawText) {
   const summary = String(parsed?.summary || '').trim() || (issuesFound.length ? `修正 ${issuesFound.length} 处问题` : '事实与措辞核对通过');
 
   return { revisedMarkdown, issuesFound, summary };
+}
+
+async function resolveAgyBinary() {
+  const candidates = [
+    (process.env.AGY_BIN || '').trim(),
+    path.join(os.homedir(), '.local/bin/agy'),
+    '/usr/local/bin/agy',
+    'agy',
+  ].filter(Boolean);
+
+  for (const bin of candidates) {
+    if (bin.startsWith('/')) {
+      if (await fileExists(bin)) return bin;
+    } else {
+      return bin;
+    }
+  }
+  return null;
+}
+
+async function collectProofreadImagePaths(date, items = []) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return [];
+  const outputDir = getOutputDir();
+  const seen = new Set();
+  const paths = [];
+
+  for (const item of items) {
+    for (const src of item?.sources || []) {
+      const paper = String(src?.paper_name || '').trim();
+      const edition = String(src?.edition || '第1版').trim();
+      if (!paper) continue;
+      const pagePath = path.join(outputDir, `${date}_${paper}_${edition}.jpg`);
+      if (!seen.has(pagePath) && (await fileExists(pagePath))) {
+        seen.add(pagePath);
+        paths.push(pagePath);
+      }
+      if (paths.length >= 4) return paths;
+    }
+  }
+  return paths;
+}
+
+async function runAgyProofread({ systemPrompt, userPrompt, model, timeoutMs = 180000 }) {
+  const agyBin = await resolveAgyBinary();
+  if (!agyBin) {
+    throw new Error('未找到可用的 agy 可执行文件');
+  }
+
+  const combinedPrompt = `${systemPrompt}\n\n---\n\n${userPrompt}`;
+  const args = [
+    '--model',
+    model,
+    '--disable-slash-commands',
+    '--dangerously-skip-permissions',
+    '--output-format',
+    'text',
+    '-p',
+    combinedPrompt,
+  ];
+
+  const rawOutput = await new Promise((resolve, reject) => {
+    const child = spawn(agyBin, args, {
+      cwd: process.cwd(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill('SIGTERM');
+      reject(new Error(`agy 校对超时（>${Math.round(timeoutMs / 1000)}s）`));
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        const msg = (stderr || stdout || `exit code ${code}`).trim().slice(0, 400);
+        reject(new Error(`agy 退出异常 (${code}): ${msg}`));
+        return;
+      }
+      resolve(stdout.trim());
+    });
+  });
+
+  const parsed = parseProofreadJson(rawOutput);
+  return { ...parsed, provider: 'agy', model };
 }
 
 async function resolveCodexBinary() {
@@ -260,15 +382,37 @@ export async function proofreadDigest({
   saveReport = true,
 }) {
   const mode = String(provider || 'auto').trim().toLowerCase();
+  const agyModel = (mode === 'agy' && model) || process.env.AGY_PROOFREAD_MODEL || 'gemini-4-neon-medium';
   const codexModel = (mode === 'codex' && model) || process.env.CODEX_MODEL || 'gpt-5.6-luna';
   const deepseekModel =
     (mode === 'deepseek' && model) || process.env.PROOFREAD_DEEPSEEK_MODEL || 'deepseek-v4-pro';
 
-  const prompts = buildProofreadPrompts({ date, minguoDate, draftMarkdown, items });
+  const useAgyImages = mode === 'agy' || (mode === 'auto' && process.env.PROOFREAD_AGY_VISION === 'true');
+  const imagePaths = useAgyImages ? await collectProofreadImagePaths(date, items) : [];
+  const prompts = buildProofreadPrompts({ date, minguoDate, draftMarkdown, items, imagePaths });
   let result = null;
   const errors = [];
 
-  if (mode === 'codex' || mode === 'auto') {
+  if (mode === 'agy' || (mode === 'auto' && process.env.PROOFREAD_AGY_VISION === 'true')) {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        logger.info(
+          `[跨模型校对] 正在调用 agy (${agyModel}，附带 ${imagePaths.length} 张原报图片) 核对 ${date} 新闻稿...`
+        );
+        result = await runAgyProofread({
+          ...prompts,
+          model: agyModel,
+          timeoutMs: Number(process.env.PROOFREAD_AGY_TIMEOUT_MS) || 240000,
+        });
+        break;
+      } catch (err) {
+        errors.push(`agy(attempt ${attempt}): ${err.message}`);
+        logger.warn(`[跨模型校对] agy 尝试 ${attempt} 失败：${err.message}`);
+      }
+    }
+  }
+
+  if (!result && (mode === 'codex' || mode === 'auto')) {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
         logger.info(`[跨模型校对] 正在调用 Codex (${codexModel}) 核对 ${date} 新闻稿...`);

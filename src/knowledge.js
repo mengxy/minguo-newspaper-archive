@@ -441,7 +441,74 @@ function normalizeTitleKey(title) {
     .toLowerCase();
 }
 
-function mergeAndSelectKnowledgeItems(matchedItems, supplementalItems) {
+function textBigrams(str) {
+  const clean = String(str || '').replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '');
+  const set = new Set();
+  for (let i = 0; i < clean.length - 1; i += 1) {
+    set.add(clean.slice(i, i + 2));
+  }
+  return set;
+}
+
+function bigramJaccard(a, b) {
+  const setA = textBigrams(a);
+  const setB = textBigrams(b);
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let inter = 0;
+  for (const x of setA) {
+    if (setB.has(x)) inter += 1;
+  }
+  return inter / (setA.size + setB.size - inter);
+}
+
+async function loadRecentSelectedItems(targetDate, outputDir, lookbackDays = 5) {
+  if (!(await fileExists(outputDir))) return [];
+  const files = await fs.readdir(outputDir).catch(() => []);
+  const targetMs = Date.parse(`${targetDate}T00:00:00Z`);
+  const prevDates = files
+    .map((f) => /^(\d{4}-\d{2}-\d{2})_新闻条目\.json$/.exec(f)?.[1])
+    .filter((d) => {
+      if (!d || d >= targetDate) return false;
+      if (!Number.isFinite(targetMs)) return true;
+      const diffDays = (targetMs - Date.parse(`${d}T00:00:00Z`)) / 86400000;
+      return diffDays > 0 && diffDays <= lookbackDays;
+    })
+    .sort((a, b) => b.localeCompare(a));
+
+  const recent = [];
+  for (const prevDate of prevDates) {
+    const data = await readJson(path.join(outputDir, `${prevDate}_新闻条目.json`)).catch(() => null);
+    const list = Array.isArray(data?.items) ? data.items : [];
+    for (const it of list) {
+      if (!it?.selected) continue;
+      recent.push({
+        date: prevDate,
+        title: String(it.title || '').trim(),
+        summary: String(it.summary || '').trim(),
+      });
+    }
+  }
+  return recent;
+}
+
+function findCrossDayDuplicate(item, recentItems = []) {
+  const title = String(item?.title || '').trim();
+  const full = `${title}${String(item?.summary || '').trim()}`;
+  for (const prev of recentItems) {
+    const tSim = bigramJaccard(title, prev.title);
+    const sSim = bigramJaccard(full, `${prev.title}${prev.summary}`);
+    if (tSim >= 0.36 || sSim >= 0.32) {
+      return {
+        date: prev.date,
+        title: prev.title,
+        similarity: Number(Math.max(tSim, sSim).toFixed(2)),
+      };
+    }
+  }
+  return null;
+}
+
+function mergeAndSelectKnowledgeItems(matchedItems, supplementalItems, recentSelectedItems = []) {
   const merged = [];
   const seenKnowledgeIds = new Set();
   const seenTitles = new Set();
@@ -472,35 +539,41 @@ function mergeAndSelectKnowledgeItems(matchedItems, supplementalItems) {
     throw new Error('未能从报纸与知识核验中生成任何有效新闻条目。');
   }
 
-  const withIds = merged.map((item, idx) => ({
-    id: `item_${String(idx + 1).padStart(2, '0')}`,
-    order: idx,
-    selected: false,
-    ...item,
-  }));
+  const withIds = merged.map((item, idx) => {
+    const dup = findCrossDayDuplicate(item, recentSelectedItems);
+    return {
+      id: `item_${String(idx + 1).padStart(2, '0')}`,
+      order: idx,
+      selected: false,
+      ...(dup ? { cross_day_duplicate: true, duplicate_of: dup } : {}),
+      ...item,
+    };
+  });
 
   const maxSelect = Math.min(6, withIds.length);
   const selectedIds = new Set();
   const lifeCats = new Set(['金融商业', '社会民生', '广告物价']);
   // 民生/商业/广告类至少占 40%（6 条保 3 条、5 条保 2 条），先预留名额再补政军
   const lifeTarget = Math.max(2, Math.ceil(maxSelect * 0.4));
+  const isFresh = (it) => !it.cross_day_duplicate;
 
-  // 1. 先选民生/商业/广告条目（重要度 >=3 优先，不足再用 >=2），最多 lifeTarget 条
+  // 1. 先选非跨天重复的民生/商业/广告条目（重要度 >=3 优先，不足再用 >=2），最多 lifeTarget 条
   for (const it of withIds) {
     if (selectedIds.size >= lifeTarget) break;
-    if (lifeCats.has(it.category) && it.importance >= 3) selectedIds.add(it.id);
+    if (isFresh(it) && lifeCats.has(it.category) && it.importance >= 3) selectedIds.add(it.id);
   }
   for (const it of withIds) {
     if (selectedIds.size >= lifeTarget) break;
-    if (lifeCats.has(it.category) && it.importance >= 2 && !selectedIds.has(it.id)) {
+    if (isFresh(it) && lifeCats.has(it.category) && it.importance >= 2 && !selectedIds.has(it.id)) {
       selectedIds.add(it.id);
     }
   }
 
-  // 2. 再用知识命中且重要度 >=4 的政军/外交条目补齐
+  // 2. 再用非跨天重复、知识命中且重要度 >=4 的政军/外交条目补齐
   for (const it of withIds) {
     if (selectedIds.size >= maxSelect) break;
     if (
+      isFresh(it) &&
       (it.origin === 'knowledge_matched' || it.origin === 'knowledge_fallback') &&
       it.importance >= 4 &&
       !lifeCats.has(it.category) &&
@@ -510,18 +583,31 @@ function mergeAndSelectKnowledgeItems(matchedItems, supplementalItems) {
     }
   }
 
-  // 3. 其余高分条目按序补齐（不再扩充民生类，避免超出目标份额）
+  // 3. 其余非跨天重复的高分条目按序补齐（不再扩充民生类，避免超出目标份额）
   for (const it of withIds) {
     if (selectedIds.size >= maxSelect) break;
-    if (!lifeCats.has(it.category) && it.importance >= 3 && !selectedIds.has(it.id)) {
+    if (isFresh(it) && !lifeCats.has(it.category) && it.importance >= 3 && !selectedIds.has(it.id)) {
       selectedIds.add(it.id);
     }
   }
 
-  // 4. 若仍不足 5 条，按序补齐（含民生类，只为达到最低条数）
+  // 4. 若非重复条目仍不足 5 条，先用非重复其余条目补齐，最后才允许跨天重复条目兜底
+  for (const it of withIds) {
+    if (selectedIds.size >= Math.min(5, withIds.length)) break;
+    if (isFresh(it) && !selectedIds.has(it.id)) selectedIds.add(it.id);
+  }
   for (const it of withIds) {
     if (selectedIds.size >= Math.min(5, withIds.length)) break;
     if (!selectedIds.has(it.id)) selectedIds.add(it.id);
+  }
+
+  const skippedDups = withIds.filter((it) => it.cross_day_duplicate && !selectedIds.has(it.id));
+  if (skippedDups.length > 0) {
+    logger.info(
+      `[跨天去重] 已避开 ${skippedDups.length} 条近5日重复事件：${skippedDups
+        .map((d) => `「${d.title}」(同 ${d.duplicate_of?.date}「${d.duplicate_of?.title}」)`)
+        .join('；')}`
+    );
   }
 
   return withIds.map((it) => ({
@@ -678,8 +764,13 @@ export async function runKnowledgeAnchoredExtraction(date, options = {}) {
     unmatched_reevaluated: finalUnmatched,
   });
 
-  // 6. 合并、去重并保存 output/<date>_新闻条目.json
-  const finalItems = mergeAndSelectKnowledgeItems(allMatched, matchRes.supplementalItems);
+  // 6. 合并、跨天去重并保存 output/<date>_新闻条目.json
+  const recentSelectedItems = await loadRecentSelectedItems(date, outputDir, 5);
+  const finalItems = mergeAndSelectKnowledgeItems(
+    allMatched,
+    matchRes.supplementalItems,
+    recentSelectedItems
+  );
   const latestTranscript = await loadDateTranscript(date);
   const itemsPath = getNewsItemsPath(date);
   const elapsedMs = Date.now() - startMs;

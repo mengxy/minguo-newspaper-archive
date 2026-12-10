@@ -1221,6 +1221,37 @@ export async function locateDateNewsClips(date, options = {}) {
 
   await Promise.all(workers);
 
+  // 同版不同条目 box_2d 重叠度自检（防止两张卡片误切同一区域）
+  const boxIoU = (a, b) => {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== 4 || b.length !== 4) return 0;
+    const y1 = Math.max(a[0], b[0]);
+    const x1 = Math.max(a[1], b[1]);
+    const y2 = Math.min(a[2], b[2]);
+    const x2 = Math.min(a[3], b[3]);
+    const inter = Math.max(0, y2 - y1) * Math.max(0, x2 - x1);
+    if (inter <= 0) return 0;
+    const areaA = Math.max(1, (a[2] - a[0]) * (a[3] - a[1]));
+    const areaB = Math.max(1, (b[2] - b[0]) * (b[3] - b[1]));
+    return inter / (areaA + areaB - inter);
+  };
+  const selectedForCheck = items.filter((it) => !onlySelected || it.selected);
+  for (let i = 0; i < selectedForCheck.length; i += 1) {
+    for (let j = i + 1; j < selectedForCheck.length; j += 1) {
+      for (const sa of selectedForCheck[i].sources || []) {
+        for (const sb of selectedForCheck[j].sources || []) {
+          if (sa.paper_name === sb.paper_name && (sa.edition || '') === (sb.edition || '')) {
+            const iou = boxIoU(sa.box_2d, sb.box_2d);
+            if (iou > 0.65) {
+              logger.warn(
+                `[切片重叠告警] ${date} 《${sa.paper_name}》${sa.edition || ''} 条目「${selectedForCheck[i].title}」与「${selectedForCheck[j].title}」裁剪框高度重叠 (IoU=${iou.toFixed(2)})`
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
   const updated = {
     date: existing.date || date,
     minguo_date: existing.minguo_date || '',
@@ -1555,6 +1586,48 @@ async function buildRecentDigestsHint(targetDate, outputDir, lookbackCount = 3) 
  * @param {string} date - YYYY-MM-DD
  * @param {{ style?: 'xiaohongshu'|'x', maxImages?: number, temperature?: number, systemPrompt?: string, userPrompt?: string, previewOnly?: boolean }} options
  */
+function sanitizeDigestMarkdown(md) {
+  let text = String(md || '').trim();
+  // 清除泄露内部工作流术语的元评论行（如“今日核定新闻涉及……”“本日报道涉及……”）
+  text = text
+    .replace(/^(?:今日|本日)(?:核定新闻|报道)涉及[^\r\n]*\r?\n*/gm, '')
+    .replace(/(?:，|；|。)(?:并|就)?接洽相关事宜/g, '，并接洽有关事项')
+    .replace(/内容涉及/g, '涉及');
+
+  // 统一 ### 今日要闻 下条目标题格式为 `N. **标题**`（去掉加粗内序号与标题末尾句号）
+  const lines = text.split(/\r?\n/);
+  let inNewsSection = false;
+  let newsSeq = 0;
+  const normalized = lines.map((line) => {
+    const trimmed = line.trim();
+    if (/^###\s*今日要闻/.test(trimmed)) {
+      inNewsSection = true;
+      newsSeq = 0;
+      return line;
+    }
+    if (inNewsSection && /^###\s+/.test(trimmed)) {
+      inNewsSection = false;
+      return line;
+    }
+    if (!inNewsSection || !trimmed) return line;
+
+    // 匹配 "**1. 标题**" / "**标题**" / "1. **标题。**" 等形式（仅标题行或标题+正文同行）
+    const mInline = /^(?:\d+\.\s*)?\*\*(?:\d+\.\s*)?([^*]+?)[。.]?\*\*(\s+.+)$/.exec(trimmed);
+    if (mInline) {
+      newsSeq += 1;
+      return `${newsSeq}. **${mInline[1].trim()}**\n${mInline[2].trim()}`;
+    }
+    const mHeaderOnly = /^(?:\d+\.\s*)?\*\*(?:\d+\.\s*)?([^*]+?)[。.]?\*\*$/.exec(trimmed);
+    if (mHeaderOnly) {
+      newsSeq += 1;
+      return `${newsSeq}. **${mHeaderOnly[1].trim()}**`;
+    }
+    return line;
+  });
+
+  return normalized.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export async function generateHundredYearsDigest(date, options = {}) {
   const promptConfig = await loadDigestPromptConfig();
   const style = normalizeDigestStyle(options.style);
@@ -1717,6 +1790,7 @@ export async function generateHundredYearsDigest(date, options = {}) {
       digestBody = proofreadInfo.revisedMarkdown;
     }
   }
+  digestBody = sanitizeDigestMarkdown(digestBody);
   const elapsedMs = Date.now() - startMs;
 
   const fullMarkdown = [
@@ -1821,7 +1895,7 @@ async function runCli() {
   node src/summarizer.js --ocr <YYYY-MM-DD> [--max-images 8] [--force-ocr]                 # 阶段一：仅提取并缓存当日各版面纯文字
   node src/summarizer.js --parse-items <YYYY-MM-DD> [--max-images 8] [--force-items] [--no-fallback] # 阶段二：知识锚定拆条与补充报核验
   node src/summarizer.js --clip-items <YYYY-MM-DD> [--only-selected] [--force-clips]        # 阶段2.5：定位新闻块并裁剪独立截图
-  node src/summarizer.js --digest <YYYY-MM-DD> [--style xiaohongshu|x] [--no-proofread] [--proofread-provider auto|codex|deepseek] # 阶段三：新闻联播体成稿+跨模型校对
+  node src/summarizer.js --digest <YYYY-MM-DD> [--style xiaohongshu|x] [--no-proofread] [--proofread-provider auto|agy|codex|deepseek] # 阶段三：新闻联播体成稿+跨模型校对
   node src/summarizer.js --date <YYYY-MM-DD>                                               # 为当日每张图片单独生成速览
   node src/summarizer.js --image <图片路径> [--meta <meta.json路径>]
 `);
