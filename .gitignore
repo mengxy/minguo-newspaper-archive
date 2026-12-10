@@ -7,10 +7,14 @@ node_modules/
 .env
 auth/
 
-# 抓取产物、临时目录与外部静态构建缓存
-output/
-public-cache/
-dist-public/
-.wrangler/
-.cache/
+# 抓取产物与外部静态构建缓存（兼容目录与符号链接）
+output
+public-cache
+dist-public
+.cache
 tmp/
+.wrangler/
+
+# 本地个人协作说明与社媒运营手册（仅保留本地，不随公开仓库提交）
+AGENTS.md
+docs/*-publish-runbook.md
