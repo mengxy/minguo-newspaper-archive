@@ -133,7 +133,17 @@ function buildCloudflareHeaders() {
 }
 
 function buildCloudflareRedirects() {
-  return ['/today / 302', '/rss /feed.xml 301', ''].join('\n');
+  return [
+    '/today / 302',
+    '/rss /feed.xml 301',
+    '/day /archive/ 301',
+    '/day/ /archive/ 301',
+    '/paper /archive/ 301',
+    '/paper/ /archive/ 301',
+    '/year /archive/ 301',
+    '/year/ /archive/ 301',
+    '',
+  ].join('\n');
 }
 
 async function inspectDistBundle(dirPath) {
