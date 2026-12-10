@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { chromium } from 'playwright';
+import { launchHeadlessBrowser } from './browser-launch.js';
 import { ensureEnhancedScan } from './image-enhance.js';
 import { ensureDir, fileExists, sanitizeFilename } from './utils.js';
 
@@ -78,7 +78,7 @@ export async function ensureGridOverlayImages(imagePaths, options = {}) {
     ]);
   }
 
-  const browser = await chromium.launch({ headless: true });
+  const browser = await launchHeadlessBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: maxWidth, height: 2200 } });
     for (const item of pending) {

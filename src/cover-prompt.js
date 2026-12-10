@@ -13,8 +13,8 @@ import {
 export const DEFAULT_XHS_COVER_PROMPT_TEMPLATE = [
   'Flat front-facing full-bleed Xiaohongshu cover graphic design, 3:4 aspect ratio.',
   'The background is an antique, yellowed, weathered 1920s Chinese Republican-era newspaper texture with blurred, faint, unreadable vintage vertical Chinese movable-type print and aged paper stains.',
-  "In the prominent central focal area, clear bold vintage Chinese serif typography reads '百年前的今天：{MM} 月 {DD} 日' as the main headline, with a concise subtitle directly below it reading '{关键词1} · {关键词2} · {民国中文纪年}风云' in slightly smaller crisp serif font, framed subtly by a warm aged paper card overlay with classic editorial double-line borders so the text stands out clearly against the blurred newspaper background.",
-  "In the bottom center-right corner, small clean serif text reads 'bainian.today'.",
+  "In the prominent central focal area, very large bold vintage Chinese serif typography fills most of the card width and reads '百年前的今天：{MM} 月 {DD} 日' as the main headline, with a concise subtitle directly below it reading '{关键词1} · {关键词2} · {民国中文纪年}' in a still-readable large serif font (about 60% of the headline size), framed subtly by a warm aged paper card overlay with classic editorial double-line borders so the text stands out clearly against the blurred newspaper background.",
+  'The headline and subtitle must be large, high-contrast and comfortably readable at thumbnail size; no website address, domain, watermark, QR code or contact details anywhere in the image.',
   'Render only the text listed above. Do not add any other words, names, dates, times, locations, contact details, or placeholder fields.',
 ].join(' ');
 
@@ -190,7 +190,7 @@ export function buildXhsCoverPrompt({
     eraChinese,
     keywords: kwPair,
     mainHeadline: `百年前的今天：${month} 月 ${day} 日`,
-    subtitle: `${kwPair[0]} · ${kwPair[1]} · ${eraChinese}风云`,
+    subtitle: `${kwPair[0]} · ${kwPair[1]} · ${eraChinese}`,
     prompt,
   };
 }

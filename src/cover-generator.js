@@ -2,7 +2,7 @@ import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { chromium } from 'playwright';
+import { launchHeadlessBrowser } from './browser-launch.js';
 import { buildXhsCoverPrompt } from './cover-prompt.js';
 import {
   ensureDir,
@@ -136,30 +136,30 @@ function buildLocalCoverHtml({ mainHeadline, subtitle, bgDataUrl }) {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0 76px;
+    padding: 0 48px;
   }
   .editorial-card {
     width: 100%;
-    max-width: 1016px;
+    max-width: 1120px;
     background: rgba(248, 240, 223, 0.93);
     border: 3.5px solid #35271a;
-    padding: 12px;
+    padding: 14px;
     box-shadow:
       0 22px 58px rgba(48, 32, 16, 0.24),
       inset 0 0 42px rgba(176, 142, 88, 0.14);
   }
   .editorial-inner {
     border: 1.5px solid #59432d;
-    padding: 96px 56px 90px;
+    padding: 100px 30px 92px;
     text-align: center;
     position: relative;
   }
   .headline {
     font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "SimSun", Georgia, serif;
-    font-size: 76px;
+    font-size: 84px;
     font-weight: 800;
     line-height: 1.26;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.01em;
     color: #1f1710;
     white-space: nowrap;
   }
@@ -172,24 +172,13 @@ function buildLocalCoverHtml({ mainHeadline, subtitle, bgDataUrl }) {
   }
   .subtitle {
     font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "SimSun", Georgia, serif;
-    font-size: 38px;
+    font-size: 44px;
     font-weight: 600;
     line-height: 1.5;
     letter-spacing: 0.06em;
     color: #463524;
   }
   /* 底部居中偏右水印 */
-  .brand-mark {
-    position: absolute;
-    z-index: 4;
-    bottom: 66px;
-    right: 170px;
-    font-family: "Songti SC", "STSong", Georgia, serif;
-    font-size: 27px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    color: rgba(44, 31, 19, 0.78);
-  }
 </style>
 </head>
 <body>
@@ -203,11 +192,10 @@ function buildLocalCoverHtml({ mainHeadline, subtitle, bgDataUrl }) {
         <div class="editorial-inner">
           <h1 class="headline">${escapeHtml(mainHeadline)}</h1>
           <div class="divider"></div>
-          <p class="subtitle">${escapeHtml(subtitle)}</p>
+          <p class="subtitle" style="font-size: ${subtitle.length > 20 ? 38 : 44}px">${escapeHtml(subtitle)}</p>
         </div>
       </div>
     </div>
-    <div class="brand-mark">bainian.today</div>
   </div>
 </body>
 </html>`;
@@ -259,7 +247,7 @@ async function renderCoverLocally({ mainHeadline, subtitle, bgImagePath, destPat
   const html = buildLocalCoverHtml({ mainHeadline, subtitle, bgDataUrl });
   await ensureDir(path.dirname(destPath));
 
-  const browser = await chromium.launch({ headless: true });
+  const browser = await launchHeadlessBrowser();
   try {
     const page = await browser.newPage({
       viewport: { width: 1200, height: 1600 },

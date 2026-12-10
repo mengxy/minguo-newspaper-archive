@@ -1079,6 +1079,11 @@ export function renderLayout({
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon-48x48.png" type="image/png" sizes="48x48" />
+  <link rel="icon" href="/favicon-192x192.png" type="image/png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
   <link rel="alternate" type="application/rss+xml" title="${escapeHtml(siteName)} RSS" href="/feed.xml" />
   ${markdownAltTag}
@@ -1118,7 +1123,7 @@ export function renderLayout({
     <main>
       ${contentHtml}
     </main>
-    <footer class="pub-footer">
+    <footer class="pub-footer" data-nosnippet>
       <span><strong>${escapeHtml(siteName)}</strong> · 报刊影印源于公开历史数字文献馆藏，新闻汇总由 AI 辅助辨识与编校，仅供历史阅读与研究参考。</span>
       <span><a href="/">左图右史首页</a> · <a href="/archive/">编年总目录</a> · <a href="/sitemap.xml">站点地图</a> · <a href="/feed.xml">RSS 订阅</a> · <a href="/llms.txt">AI 索引 (llms.txt)</a></span>
     </footer>
@@ -1370,7 +1375,7 @@ export function renderHomePage(archive, overrides = {}) {
   `;
 
   const description = featured
-    ? `${featured.date}${featured.minguo_date ? `（${featured.minguo_date}）` : ''}历史上的今天：${featured.excerpt}`
+    ? `${featured.date}${featured.minguo_date ? `（${featured.minguo_date}）` : ''}百年前的今天：汇集《申报》《大公报》《益世报》《晨报》等高清原版影印与当日要闻——${featured.excerpt}`
     : '百年前的今天历史报纸在线阅读与归档，汇集《申报》《大公报》《益世报》《晨报》等高清原版影印与每日新闻摘要。';
 
   const sameAs = (siteConfig.socialLinks || []).map((s) => s.url);
@@ -1388,9 +1393,11 @@ export function renderHomePage(archive, overrides = {}) {
     '@context': 'https://schema.org',
     '@type': 'Dataset',
     name: `${siteConfig.siteName}历史报刊数字档案数据集`,
-    description: '每日同步更新百年前当天的《申报》《大公报》《益世报》《晨报》等高清原版影印与历史新闻摘要。',
+    description:
+      '每日同步更新百年前当天的《申报》《大公报》《益世报》《晨报》《民国日报》等民国老报纸高清原版影印、版面全文识读与历史新闻摘要数据集，支持按日期、报刊检索及 JSON/RSS 订阅。',
     url: `${siteConfig.siteUrl}/`,
-    temporalCoverage: '1911/1949',
+    temporalCoverage: '1926/1949',
+    license: 'https://creativecommons.org/licenses/by-nc/4.0/',
     inLanguage: 'zh-CN',
     creator: {
       '@type': 'Organization',
@@ -1413,8 +1420,8 @@ export function renderHomePage(archive, overrides = {}) {
 
   return renderLayout({
     title: featured
-      ? `${siteConfig.siteName} | ${featured.date} ${featured.headline}`
-      : `${siteConfig.siteName} | 民国老报纸原版影印与每日新闻归档`,
+      ? `${siteConfig.siteName} · 民国老报纸每日原版影印与历史新闻（${featured.date}）`
+      : `${siteConfig.siteName} · 民国老报纸每日原版影印与历史新闻`,
     description,
     canonicalPath: '/',
     ogType: 'website',
@@ -1816,9 +1823,8 @@ export function renderDayPage(archive, date, overrides = {}) {
     keywords: keywords.join(', '),
     isBasedOn,
     about: {
-      '@type': 'Event',
+      '@type': 'Thing',
       name: `${day.date}${day.minguo_date ? `（${day.minguo_date}）` : ''}历史当日新闻`,
-      startDate: day.date,
     },
     mainEntityOfPage: dayUrl,
     image: [
@@ -1987,10 +1993,12 @@ export function renderArchivePage(archive, overrides = {}) {
 })();
 </script>`;
 
+  const archiveDescription =
+    '按年份与报刊分类浏览《申报》《大公报》《益世报》《晨报》等民国老报纸高清原版影印与每日要闻汇编。';
   const collectionLd = {
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
-    name: `全部历史报刊归档 | ${siteConfig.siteName}`,
+    name: `往期报刊编年目录 | ${siteConfig.siteName}`,
     url: `${siteConfig.siteUrl}/archive/`,
     inLanguage: 'zh-CN',
   };
@@ -1998,15 +2006,22 @@ export function renderArchivePage(archive, overrides = {}) {
     '@context': 'https://schema.org',
     '@type': 'Dataset',
     name: `${siteConfig.siteName}编年总目录`,
-    description: `按年份收录 1911 至 1949 年共 ${archive.stats.totalDays} 个历史日期、${archive.stats.totalPages} 个高清老报纸版面的完整编年目录。`,
+    description:
+      '百年前的今天民国历史报刊编年总目录数据集，按年份与报刊分类收录《申报》《大公报》《益世报》《晨报》《民国日报》等高清原版影印与每日新闻要闻汇编，供历史研究与阅读检索。',
     url: `${siteConfig.siteUrl}/archive/`,
-    temporalCoverage: '1911/1949',
+    temporalCoverage: '1926/1949',
+    license: 'https://creativecommons.org/licenses/by-nc/4.0/',
     inLanguage: 'zh-CN',
+    creator: {
+      '@type': 'Organization',
+      name: siteConfig.siteName,
+      url: `${siteConfig.siteUrl}/`,
+    },
   };
 
   return renderLayout({
-    title: `全部历史报刊归档 | ${siteConfig.siteName}`,
-    description: `按年份收录 1911 至 1949 年共 ${archive.stats.totalDays} 个历史日期、${archive.stats.totalPages} 个高清老报纸版面的完整编年目录。`,
+    title: `往期报刊编年目录 | ${siteConfig.siteName}`,
+    description: archiveDescription,
     canonicalPath: '/archive/',
     ogType: 'website',
     ogImageUrl: archive.featuredDay?.cover?.view_url || null,

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <!-- Subtle stone/ink organic edge roughening for large sizes, crisp at small sizes -->
+    <filter id="stone-edge" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.12" numOctaves="2" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="1.4" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+
+  <!-- Vermilion Han seal stone base (无内白框，纯朱红印石底) -->
+  <rect x="4" y="4" width="120" height="120" rx="7" ry="7" fill="#9B2226"/>
+
+  <!-- White-cut (满白文) Han Seal Script / 缪篆 (右起竖排：百 年 / 今 日) -->
+  <g filter="url(#stone-edge)" fill="none" stroke="#FAF7F0" stroke-linecap="square" stroke-linejoin="miter">
+
+    <!-- 右上：百 (x: 68..112, y: 16..60) -->
+    <g stroke-width="7.4">
+      <!-- Top horizontal bar (一) -->
+      <path d="M70,19 L110,19"/>
+      <!-- Short slant/stem into 白 -->
+      <path d="M90,19 L87,28"/>
+      <!-- Thick box of 白 -->
+      <path d="M73,29 L107,29 L107,57 L73,57 Z"/>
+      <!-- Inner horizontal -->
+      <path d="M75,43 L105,43"/>
+    </g>
+
+    <!-- 右下：年 (x: 68..112, y: 68..112) -->
+    <g stroke-width="7.2">
+      <!-- Top slant of 禾 -->
+      <path d="M88,69 L72,76"/>
+      <!-- Upper horizontal -->
+      <path d="M74,77 L108,77"/>
+      <!-- Outer hanging strokes of 禾 -->
+      <path d="M74,77 L74,90"/>
+      <path d="M107,77 L107,90"/>
+      <!-- Middle horizontal -->
+      <path d="M71,92 L109,92"/>
+      <!-- Central vertical spine -->
+      <path d="M90,77 L90,111"/>
+      <!-- Lower square-bent legs -->
+      <path d="M74,92 L74,106 L71,110"/>
+      <path d="M107,92 L107,106 L110,110"/>
+    </g>
+
+    <!-- 左上：今 (x: 16..60, y: 16..60) — 笔画少，刻意加粗至 9.5 以平衡右半边 -->
+    <g stroke-width="9.4">
+      <!-- Han seal 亼 roof: broad angular shoulders dropping down -->
+      <path d="M19,35 L19,29 L38,19 L57,29 L57,35"/>
+      <!-- Inner thick short bar -->
+      <path d="M30,33 L46,33"/>
+      <!-- Heavy lower angular hook (フ) -->
+      <path d="M22,45 L51,45 L51,51 L31,58"/>
+    </g>
+
+    <!-- 左下：日 (x: 16..60, y: 68..112) — 笔画极简，加粗至 10.5 形成满白文 -->
+    <g stroke-width="10.4">
+      <!-- Heavy square-cut frame -->
+      <path d="M22,72 L54,72 L54,108 L22,108 Z"/>
+      <!-- Thick short inner bar leaving narrow vermilion slits -->
+      <path d="M32,90 L44,90"/>
+    </g>
+
+  </g>
+</svg>

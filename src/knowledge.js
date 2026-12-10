@@ -277,11 +277,11 @@ function buildMatchAndReevalPrompt({ date, minguoDate, knowledgeEvents, sourceTe
     '你的任务是将【历史知识事件线索】逐条与【当日报纸实际转录文字】核对匹配，并对未命中的线索重新评估其对“当天见报新闻”的真实重要度，同时补充抽取当天报纸上的重要头条与典型社会经济条目。',
     '铁律：',
     '1. **严格实证匹配**：只有当报纸转录文字中明确出现了该事件的核心事实与人名/行动时，才可放入 `matched`；严禁牵强附会，更严禁杜撰报纸出处。`sources` 必须严格使用输入中实际出现的《报纸名》和第X版。',
-    '2. **《新闻联播》正式新闻叙事**：无论是 `matched` 还是 `supplemental_paper_items`，`summary` 必须以事件当事方（人物、部队、政府机构、银行、商号）为主语，庄重、简练、客观地陈述“何人/何机构在何地发生了何事、结果如何”；**严禁**写“《XX报》报道/载/刊……”“内容涉及……”“……等事件”，不要把报纸名写入 `summary`（报纸出处只放在 `sources` 数组中）。',
+    '2. **《新闻联播》正式新闻叙事**：无论是 `matched` 还是 `supplemental_paper_items`，`summary` 必须以事件当事方（人物、部队、政府机构、银行、商号）为主语，庄重、简练、客观地陈述“何人/何机构在何地发生了何事、结果如何”，写足关键数字（价格、期限、数量、折扣、地址）；**严禁**写“《XX报》报道/载/刊……”“内容涉及……”“……等事件”，不要把报纸名写入 `summary`（报纸出处只放在 `sources` 数组中）。',
     '3. **未命中线索重新评估（unmatched_reevaluated）**：对于未在当前报纸文字中找到的历史线索，重新评定 `reevaluated_importance`（1~5分）：',
     '   - 若该事件实际上发生在其他日期、属于次日/数日后才见报的滞后消息、或本身史料分量有限，应调低评分并设 `still_important: false`；',
     '   - 只有确属当天见报概率极高且具有全国重大影响（`reevaluated_importance >= 4`）时，才设 `still_important: true`，并在 `fallback_papers` 中推荐最可能刊载的其他民国报刊（从：民国日报、时报、顺天时报、世界日报、华北日报 中选择）。',
-    '4. **补充当日报纸重要新闻（supplemental_paper_items）**：从当前报纸转录文字中再补充 4~8 条未在知识线索中提及、但确实显著刊载的重要新闻或典型金融商业民生动态，保证不错失当天真实头版要闻。',
+    '4. **补充当日报纸重要新闻（supplemental_paper_items）**：从当前报纸转录文字中再补充 8~12 条未在知识线索中提及、但确实显著刊载的条目；其中金融商业、社会民生、广告物价类合计不少于补充条目的 40%——报社广告版、本埠新闻、商情行情、银行/公司启事、学校招生、药房书局戏院广告要逐条补出，不得只补军政要闻。',
     '5. **严格输出合法 JSON 对象**，不要附带任何 Markdown 说明文字。',
   ].join('\n');
 
@@ -307,10 +307,10 @@ function buildMatchAndReevalPrompt({ date, minguoDate, knowledgeEvents, sourceTe
     '    {',
     '      "knowledge_id": "k_01",',
     '      "title": "10~26字客观新闻标题",',
-    '      "category": "时政|军事|外交|金融商业|社会民生|广告物价|国际",',
+    '      "category": "时政|军事|外交|金融商业|社会民生|广告物价|国际（银行/公司/股债/行情=金融商业；商会/工会/学校/社团/慈善/市政=社会民生；商品定价/折扣/医药/书业/影戏=广告物价；补充条目判据相同）",',
     '      "importance": 5,',
     '      "importance_reason": "15~35字说明",',
-    '      "summary": "40~95字新闻联播正式新闻体事实陈述，严禁出现某报报道字样",',
+    '      "summary": "50~120字新闻联播正式新闻体事实陈述，写足价格/期限/数量等具体数字，严禁出现某报报道字样",',
     '      "sources": [{"paper_name": "申报", "edition": "第3版"}]',
     '    }',
     '  ],',
@@ -327,10 +327,10 @@ function buildMatchAndReevalPrompt({ date, minguoDate, knowledgeEvents, sourceTe
     '  "supplemental_paper_items": [',
     '    {',
     '      "title": "10~26字客观新闻标题",',
-    '      "category": "时政|军事|外交|金融商业|社会民生|广告物价|国际",',
+    '      "category": "时政|军事|外交|金融商业|社会民生|广告物价|国际（银行/公司/股债/行情=金融商业；商会/工会/学校/社团/慈善/市政=社会民生；商品定价/折扣/医药/书业/影戏=广告物价；补充条目判据相同）",',
     '      "importance": 4,',
     '      "importance_reason": "15~35字说明",',
-    '      "summary": "40~95字新闻联播正式新闻体事实陈述，严禁出现某报报道字样",',
+    '      "summary": "50~120字新闻联播正式新闻体事实陈述，写足价格/期限/数量等具体数字，严禁出现某报报道字样",',
     '      "sources": [{"paper_name": "大公报", "edition": "第2版"}]',
     '    }',
     '  ]',
@@ -479,36 +479,49 @@ function mergeAndSelectKnowledgeItems(matchedItems, supplementalItems) {
     ...item,
   }));
 
-  const maxSelect = Math.min(7, withIds.length);
+  const maxSelect = Math.min(6, withIds.length);
   const selectedIds = new Set();
+  const lifeCats = new Set(['金融商业', '社会民生', '广告物价']);
+  // 民生/商业/广告类至少占 40%（6 条保 3 条、5 条保 2 条），先预留名额再补政军
+  const lifeTarget = Math.max(2, Math.ceil(maxSelect * 0.4));
 
-  // 1. 优先入选知识命中且重要度 >= 4 的条目（至多 5 条）
+  // 1. 先选民生/商业/广告条目（重要度 >=3 优先，不足再用 >=2），最多 lifeTarget 条
   for (const it of withIds) {
-    if (selectedIds.size >= Math.min(5, maxSelect)) break;
-    if ((it.origin === 'knowledge_matched' || it.origin === 'knowledge_fallback') && it.importance >= 4) {
+    if (selectedIds.size >= lifeTarget) break;
+    if (lifeCats.has(it.category) && it.importance >= 3) selectedIds.add(it.id);
+  }
+  for (const it of withIds) {
+    if (selectedIds.size >= lifeTarget) break;
+    if (lifeCats.has(it.category) && it.importance >= 2 && !selectedIds.has(it.id)) {
       selectedIds.add(it.id);
     }
   }
 
-  // 2. 补充至多 1~2 条重要商业/社会民生/金融条目，兼顾版面多元切片
-  const lifeCats = new Set(['金融商业', '社会民生', '广告物价']);
+  // 2. 再用知识命中且重要度 >=4 的政军/外交条目补齐
   for (const it of withIds) {
     if (selectedIds.size >= maxSelect) break;
-    if (lifeCats.has(it.category) && it.importance >= 3 && !selectedIds.has(it.id)) {
+    if (
+      (it.origin === 'knowledge_matched' || it.origin === 'knowledge_fallback') &&
+      it.importance >= 4 &&
+      !lifeCats.has(it.category) &&
+      !selectedIds.has(it.id)
+    ) {
       selectedIds.add(it.id);
     }
   }
 
-  // 3. 按顺序补足高分条目（至 5~7 条）
+  // 3. 其余高分条目按序补齐（不再扩充民生类，避免超出目标份额）
   for (const it of withIds) {
-    if (selectedIds.size >= Math.min(Math.max(5, selectedIds.size), maxSelect)) break;
-    selectedIds.add(it.id);
-  }
-  if (selectedIds.size < Math.min(5, withIds.length)) {
-    for (const it of withIds) {
-      if (selectedIds.size >= Math.min(5, withIds.length)) break;
+    if (selectedIds.size >= maxSelect) break;
+    if (!lifeCats.has(it.category) && it.importance >= 3 && !selectedIds.has(it.id)) {
       selectedIds.add(it.id);
     }
+  }
+
+  // 4. 若仍不足 5 条，按序补齐（含民生类，只为达到最低条数）
+  for (const it of withIds) {
+    if (selectedIds.size >= Math.min(5, withIds.length)) break;
+    if (!selectedIds.has(it.id)) selectedIds.add(it.id);
   }
 
   return withIds.map((it) => ({

@@ -103,6 +103,27 @@ function buildCloudflareHeaders() {
     '  Cache-Control: public, max-age=300, s-maxage=3600',
     '  Access-Control-Allow-Origin: *',
     '',
+    '/favicon.ico',
+    '  Cache-Control: public, max-age=86400, s-maxage=604800',
+    '  X-Content-Type-Options: nosniff',
+    '',
+    '/favicon.svg',
+    '  Content-Type: image/svg+xml; charset=utf-8',
+    '  Cache-Control: public, max-age=86400, s-maxage=604800',
+    '  X-Content-Type-Options: nosniff',
+    '',
+    '/apple-touch-icon.png',
+    '  Cache-Control: public, max-age=86400, s-maxage=604800',
+    '  X-Content-Type-Options: nosniff',
+    '',
+    '/favicon-48x48.png',
+    '  Cache-Control: public, max-age=86400, s-maxage=604800',
+    '  X-Content-Type-Options: nosniff',
+    '',
+    '/favicon-192x192.png',
+    '  Cache-Control: public, max-age=86400, s-maxage=604800',
+    '  X-Content-Type-Options: nosniff',
+    '',
     '/day/*/digest.json',
     '  Content-Type: application/json; charset=utf-8',
     '  Cache-Control: public, max-age=600, s-maxage=86400',
@@ -206,6 +227,11 @@ export async function buildPublicStaticSite(options = {}) {
   await fs.writeFile(path.join(distDir, 'today.json'), renderTodayJson(archive, renderOpts), 'utf-8');
   await fs.writeFile(path.join(distDir, '_headers'), buildCloudflareHeaders(), 'utf-8');
   await fs.writeFile(path.join(distDir, '_redirects'), buildCloudflareRedirects(), 'utf-8');
+
+  const assetsDir = path.resolve(process.cwd(), 'src', 'public-site', 'assets');
+  for (const iconFile of ['favicon.ico', 'favicon.svg', 'favicon-48x48.png', 'favicon-192x192.png', 'apple-touch-icon.png']) {
+    await fs.copyFile(path.join(assetsDir, iconFile), path.join(distDir, iconFile));
+  }
 
   for (const [yr] of archive.years) {
     const yearDir = path.join(distDir, 'year', yr);

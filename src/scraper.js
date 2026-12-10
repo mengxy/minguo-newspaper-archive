@@ -866,6 +866,17 @@ export async function scrapeTimeline(options = {}) {
     return false;
   };
 
+  const hasPendingWorkForAdhocDate = async (date, papersToCheck) => {
+    if (force) return true;
+    const metaPath = path.join(outputDir, `${date}_meta.json`);
+    if (!(await fileExists(metaPath))) return true;
+    for (const p of papersToCheck) {
+      const missingEd = await getMissingEditionsForPaper(outputDir, date, p, requestedEditions, false);
+      if (missingEd.length > 0) return true;
+    }
+    return false;
+  };
+
   if (fromDate && toDate) {
     const rangeDates = expandDateRange(fromDate, toDate);
     for (const date of rangeDates) {
@@ -877,11 +888,16 @@ export async function scrapeTimeline(options = {}) {
         }
         candidateIndices.push(idx);
       } else {
+        const adhocPapers = paperFilterList ? paperFilterList : ['申报'];
+        if (!(await hasPendingWorkForAdhocDate(date, adhocPapers))) {
+          logger.info(`日期 ${date} 的目标报刊版面在本地已齐全，跳过抓取（如需重抓请添加 --force）。`);
+          continue;
+        }
         const newIdx = workingTimeline.length;
         workingTimeline.push({
           date,
           event: eventLabel || `连续区间抓取 (${fromDate} ~ ${toDate})`,
-          target_papers: paperFilterList ? paperFilterList : ['申报'],
+          target_papers: adhocPapers,
           status: 'pending',
         });
         adhocIndices.add(newIdx);
@@ -891,12 +907,17 @@ export async function scrapeTimeline(options = {}) {
   } else if (targetDate) {
     const idx = timeline.findIndex((item) => item.date === targetDate);
     if (idx === -1) {
+      const adhocPapers = paperFilterList ? paperFilterList : ['申报', '大公报'];
+      if (!(await hasPendingWorkForAdhocDate(targetDate, adhocPapers))) {
+        logger.info(`日期 ${targetDate} 的目标报刊版面在本地已齐全，跳过抓取（如需重抓请添加 --force）。`);
+        return { processedNodes: 0, capturedPapers: [] };
+      }
       const newIdx = workingTimeline.length;
       logger.info(`timeline.json 中未包含 ${targetDate}，将以临时单次任务模式抓取。`);
       workingTimeline.push({
         date: targetDate,
         event: eventLabel || `自定义日期抓取 (${targetDate})`,
-        target_papers: paperFilterList ? paperFilterList : ['申报', '大公报'],
+        target_papers: adhocPapers,
         status: 'pending',
       });
       adhocIndices.add(newIdx);

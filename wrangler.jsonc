@@ -9,7 +9,7 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/*", "!/media/*"]
+    "run_worker_first": ["/*", "!/media/*", "!/favicon.ico", "!/favicon.svg", "!/favicon-48x48.png", "!/favicon-192x192.png", "!/apple-touch-icon.png"]
   },
   "routes": [
     { "pattern": "bainian.today", "custom_domain": true },

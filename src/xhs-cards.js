@@ -8,7 +8,7 @@ import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { chromium } from 'playwright';
+import { launchHeadlessBrowser } from './browser-launch.js';
 import { ensureEnhancedScan } from './image-enhance.js';
 import { readImageDimensions } from './public-site/media.js';
 import { loadDateNewsItems } from './summarizer.js';
@@ -283,15 +283,9 @@ function buildXhsCardHtml({
     border-top: 1px dashed rgba(89, 67, 45, 0.45);
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
     font-size: 21px;
     color: #6e563b;
-  }
-  .footer-domain {
-    font-family: "Songti SC", "STSong", Georgia, serif;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    color: #35271a;
   }
 </style>
 </head>
@@ -327,8 +321,7 @@ function buildXhsCardHtml({
         }
 
         <footer class="footer-bar">
-          <span>翻开百年前的真实铅字 · 高清整版见官网</span>
-          <span class="footer-domain">bainian.today</span>
+          <span>翻开百年前的真实铅字</span>
         </footer>
       </div>
     </div>
@@ -459,7 +452,7 @@ export async function generateXhsCards(date, options = {}) {
 
   const cards = [];
   const keepFiles = new Set(['cards.json']);
-  const browser = await chromium.launch({ headless: true });
+  const browser = await launchHeadlessBrowser();
 
   try {
     const page = await browser.newPage({
