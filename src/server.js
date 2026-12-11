@@ -38,6 +38,15 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(__dirname, '../web');
+const PUBLIC_ASSETS_DIR = path.resolve(__dirname, 'public-site/assets');
+const STATIC_ICON_FILES = new Set([
+  '/logo.png',
+  '/favicon.ico',
+  '/favicon.svg',
+  '/favicon-48x48.png',
+  '/favicon-192x192.png',
+  '/apple-touch-icon.png',
+]);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -45,6 +54,7 @@ const MIME_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
+  '.ico': 'image/x-icon',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
@@ -1065,6 +1075,13 @@ export async function startServer(options = {}) {
 
       if (pathname === '/styles.css' || pathname === '/app.js') {
         await serveFileSafe(res, WEB_DIR, pathname.slice(1), { cacheControl: 'no-cache' });
+        return;
+      }
+
+      if (STATIC_ICON_FILES.has(pathname)) {
+        await serveFileSafe(res, PUBLIC_ASSETS_DIR, pathname.slice(1), {
+          cacheControl: 'public, max-age=86400',
+        });
         return;
       }
 

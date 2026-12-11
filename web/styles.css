@@ -91,22 +91,12 @@ body {
   gap: 16px;
 }
 
-.seal-stamp {
+.seal-logo {
   flex: 0 0 auto;
-  width: 48px;
-  height: 48px;
-  border: 2px solid var(--seal-red);
-  color: var(--seal-red);
-  font-family: var(--font-serif);
-  font-weight: 700;
-  font-size: 15px;
-  line-height: 1.15;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  letter-spacing: 0.08em;
-  background: var(--seal-red-soft);
+  width: 52px;
+  height: 52px;
+  display: block;
+  object-fit: contain;
 }
 
 .masthead-title {

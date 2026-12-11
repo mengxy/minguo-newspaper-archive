@@ -894,7 +894,7 @@ a{color:inherit}
 .pub-header{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--strong);padding:12px 20px}
 .pub-brand-row{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
 .pub-brand{display:flex;align-items:center;gap:12px;text-decoration:none;min-width:0}
-.seal{width:38px;height:38px;border:2px solid var(--red);background:var(--red-soft);color:var(--red);font-family:var(--serif);font-weight:700;font-size:12.5px;line-height:1.12;display:flex;align-items:center;justify-content:center;text-align:center;flex-shrink:0}
+.seal-logo{width:42px;height:42px;display:block;flex-shrink:0;object-fit:contain}
 .brand-title{margin:0;font-family:var(--serif);font-size:clamp(20px,2.6vw,26px);font-weight:800;letter-spacing:.05em;line-height:1.2}
 .brand-sub{margin:2px 0 0;font-size:12px;color:var(--sub)}
 .brand-date-mobile{display:none;font-family:var(--mono);font-size:13px;font-weight:700;color:var(--red);white-space:nowrap;flex-shrink:0}
@@ -1022,7 +1022,7 @@ a{color:inherit}
 .lb-stage img{display:block;max-width:none;max-height:none}
 .lb-highlight{position:absolute;border:3px solid #dc2626;background:rgba(220,38,38,.12);box-shadow:0 0 0 2px rgba(255,255,255,.78),0 0 18px rgba(220,38,38,.45);pointer-events:none;box-sizing:border-box}
 .lb-highlight.hidden{display:none}
-@media(max-width:820px){.wrap{padding:8px 10px 40px}.pub-header{padding:8px 12px;border-top-width:3px}.pub-brand-row{gap:8px;flex-wrap:nowrap}.pub-brand{gap:8px}.seal{width:30px;height:30px;font-size:10px;border-width:1.5px}.brand-title{font-size:18px;letter-spacing:.03em;white-space:nowrap}.brand-sub{display:none}.brand-date-mobile{display:inline-block}.pub-nav{display:none}.hero{grid-template-columns:minmax(0,1fr);padding:16px;gap:14px}.article-box{padding:16px}.sec-head{margin:20px 0 10px}.sec-head h2,.sec-head h1{font-size:18px}}
+@media(max-width:820px){.wrap{padding:8px 10px 40px}.pub-header{padding:8px 12px;border-top-width:3px}.pub-brand-row{gap:8px;flex-wrap:nowrap}.pub-brand{gap:8px}.seal-logo{width:32px;height:32px}.brand-title{font-size:18px;letter-spacing:.03em;white-space:nowrap}.brand-sub{display:none}.brand-date-mobile{display:inline-block}.pub-nav{display:none}.hero{grid-template-columns:minmax(0,1fr);padding:16px;gap:14px}.article-box{padding:16px}.sec-head{margin:20px 0 10px}.sec-head h2,.sec-head h1{font-size:18px}}
 `.trim();
 
 export function renderLayout({
@@ -1079,11 +1079,11 @@ export function renderLayout({
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
-  <link rel="icon" href="/favicon.ico" sizes="any" />
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-  <link rel="icon" href="/favicon-48x48.png" type="image/png" sizes="48x48" />
-  <link rel="icon" href="/favicon-192x192.png" type="image/png" sizes="192x192" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any" />
+  <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" />
+  <link rel="icon" href="/favicon-48x48.png?v=2" type="image/png" sizes="48x48" />
+  <link rel="icon" href="/favicon-192x192.png?v=2" type="image/png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
   <link rel="alternate" type="application/rss+xml" title="${escapeHtml(siteName)} RSS" href="/feed.xml" />
   ${markdownAltTag}
@@ -1106,7 +1106,7 @@ export function renderLayout({
     <header class="pub-header">
       <div class="pub-brand-row">
         <a class="pub-brand" href="/">
-          <span class="seal" aria-hidden="true">百年<br />今日</span>
+          <img class="seal-logo" src="/logo.png?v=2" alt="百年今日" width="42" height="42" decoding="async" />
           <div>
             <p class="brand-title">${escapeHtml(siteName)}</p>
             <p class="brand-sub">左图右史 · 每日 00:00 翻开百年前的民国老报头版</p>
@@ -1403,6 +1403,12 @@ export function renderHomePage(archive, overrides = {}) {
       '@type': 'Organization',
       name: siteConfig.siteName,
       url: `${siteConfig.siteUrl}/`,
+      logo: {
+        '@type': 'ImageObject',
+        url: `${siteConfig.siteUrl}/logo.png`,
+        width: 512,
+        height: 512,
+      },
     },
     distribution: [
       {
@@ -1839,11 +1845,23 @@ export function renderDayPage(archive, date, overrides = {}) {
       '@type': 'Organization',
       name: siteConfig.siteName,
       url: `${siteConfig.siteUrl}/`,
+      logo: {
+        '@type': 'ImageObject',
+        url: `${siteConfig.siteUrl}/logo.png`,
+        width: 512,
+        height: 512,
+      },
     },
     publisher: {
       '@type': 'Organization',
       name: siteConfig.siteName,
       url: `${siteConfig.siteUrl}/`,
+      logo: {
+        '@type': 'ImageObject',
+        url: `${siteConfig.siteUrl}/logo.png`,
+        width: 512,
+        height: 512,
+      },
     },
     inLanguage: 'zh-CN',
   };
@@ -2016,6 +2034,12 @@ export function renderArchivePage(archive, overrides = {}) {
       '@type': 'Organization',
       name: siteConfig.siteName,
       url: `${siteConfig.siteUrl}/`,
+      logo: {
+        '@type': 'ImageObject',
+        url: `${siteConfig.siteUrl}/logo.png`,
+        width: 512,
+        height: 512,
+      },
     },
   };
 
