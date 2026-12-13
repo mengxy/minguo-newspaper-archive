@@ -215,16 +215,17 @@ function buildSceneCoverHtml({ dateBadge, line1, line2, subtitle, bgDataUrl }) {
     background: rgba(244, 211, 138, 0.16);
     border: 1.5px solid rgba(244, 211, 138, 0.55);
     color: #f6dfaa;
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
     font-size: 28px;
-    font-weight: 600;
+    font-weight: 400;
     letter-spacing: 0.06em;
     margin-bottom: 32px;
   }
   .headline {
-    font-family: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "STSong", serif;
+    font-family: "Huiwen-mincho", "汇文明朝体", "Songti SC", serif;
     font-size: 98px;
-    font-weight: 900;
-    line-height: 1.18;
+    font-weight: 400;
+    line-height: 1.22;
     color: #fff6e2;
     text-shadow: 0 6px 28px rgba(0, 0, 0, 0.65);
     letter-spacing: 0.02em;
@@ -234,9 +235,10 @@ function buildSceneCoverHtml({ dateBadge, line1, line2, subtitle, bgDataUrl }) {
   }
   .subtitle {
     margin-top: 24px;
-    font-size: 38px;
-    font-weight: 500;
-    color: rgba(245, 236, 218, 0.92);
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 40px;
+    font-weight: 400;
+    color: rgba(245, 236, 218, 0.94);
     text-shadow: 0 3px 16px rgba(0, 0, 0, 0.65);
     letter-spacing: 0.04em;
   }
@@ -250,6 +252,7 @@ function buildSceneCoverHtml({ dateBadge, line1, line2, subtitle, bgDataUrl }) {
     background: rgba(15, 22, 34, 0.72);
     border: 1px solid rgba(255, 238, 200, 0.28);
     color: #eedcb8;
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
     font-size: 26px;
     letter-spacing: 0.08em;
   }
@@ -328,9 +331,9 @@ function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, bo
     font-weight: 600;
   }
   .title {
-    font-family: "Songti SC", "Noto Serif CJK SC", serif;
+    font-family: "Huiwen-mincho", "汇文明朝体", "Songti SC", serif;
     font-size: 56px;
-    font-weight: 900;
+    font-weight: 400;
     line-height: 1.28;
     color: #1f1710;
     margin-bottom: 28px;
@@ -339,14 +342,15 @@ function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, bo
     padding: 24px 30px;
     background: linear-gradient(90deg, rgba(140, 45, 25, 0.11), rgba(196, 145, 62, 0.09));
     border-left: 8px solid #8c2d19;
-    font-family: "Songti SC", "Noto Serif CJK SC", serif;
+    font-family: "Huiwen-mincho", "汇文明朝体", "Songti SC", serif;
     font-size: 46px;
-    font-weight: 800;
+    font-weight: 400;
     color: #8c2d19;
     margin-bottom: 32px;
   }
   .body {
-    font-size: 34px;
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 35px;
     line-height: 1.72;
     color: #2f261d;
     margin-bottom: 32px;
