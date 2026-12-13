@@ -13,6 +13,7 @@ import {
   normalizeDigestStyle,
 } from './summarizer.js';
 import { generateXhsCards } from './xhs-cards.js';
+import { generateXhsLivelihoodPost, generateXhsPoliticsPost } from './xhs-livelihood.js';
 import {
   fileExists,
   getHundredYearsAgoDate,
@@ -124,6 +125,26 @@ export async function runDailyJob(options = {}) {
     }
   }
 
+  // 3.6 生成小红书双轨内容（民生趣味主线 + 重大历史单帖，不阻塞发布主链路）
+  let xhsLivelihood = null;
+  let xhsPolitics = null;
+  if (!noCards && (await fileExists(itemsJsonPath))) {
+    try {
+      xhsLivelihood = await generateXhsLivelihoodPost(targetDate, {
+        force: forceCards || generatedDigestNow,
+      });
+    } catch (err) {
+      logger.warn(`小红书民生趣味帖生成失败，跳过并继续流水线：${err.message}`);
+    }
+    try {
+      xhsPolitics = await generateXhsPoliticsPost(targetDate, {
+        force: forceCards || generatedDigestNow,
+      });
+    } catch (err) {
+      logger.warn(`小红书重大历史单帖生成失败，跳过并继续流水线：${err.message}`);
+    }
+  }
+
   // 4. 构建静态站点并可选发布到 Cloudflare
   let deployed = false;
   let distDir = null;
@@ -183,6 +204,8 @@ export async function runDailyJob(options = {}) {
     cover_prompt: coverRes.prompt,
     clips_located: clipsLocated,
     xhs_cards_count: xhsCardsCount,
+    xhs_livelihood_md: xhsLivelihood && !xhsLivelihood.skipped ? xhsLivelihood.mdPath : null,
+    xhs_politics_md: xhsPolitics && !xhsPolitics.skipped ? xhsPolitics.mdPath : null,
     dist_dir: distDir,
     deployed,
   };
