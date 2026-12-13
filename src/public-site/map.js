@@ -1705,7 +1705,33 @@ export function renderMapWorkbench(archive) {
       });
   }
 
-  init();
+  var started = false;
+  function startWhenVisible() {
+    if (started) return;
+    var root = document.querySelector('.map-workbench');
+    var forceImmediate = false;
+    try {
+      forceImmediate = Boolean(new URLSearchParams(location.search).get('date')) || location.hash === '#map';
+    } catch (e) {}
+    if (!root || forceImmediate || typeof IntersectionObserver === 'undefined') {
+      started = true;
+      init();
+      return;
+    }
+    var io = new IntersectionObserver(function(entries){
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i].isIntersecting) {
+          started = true;
+          io.disconnect();
+          init();
+          break;
+        }
+      }
+    }, { rootMargin: '400px 0px' });
+    io.observe(root);
+  }
+
+  startWhenVisible();
 })();
 </script>`;
 

@@ -1272,9 +1272,7 @@ export function renderHomePage(archive, overrides = {}) {
           </div>
         </div>
         <a class="hero-cover" href="/day/${escapeHtml(featured.date)}/">
-          <img src="${escapeHtml(cover.thumb_url)}" srcset="${escapeHtml(cover.thumb_url)} ${
-            cover.thumb_width
-          }w, ${escapeHtml(cover.view_url)} ${cover.view_width}w" sizes="(max-width: 820px) 100vw, 340px" alt="${escapeHtml(
+          <img src="${escapeHtml(cover.thumb_url)}" alt="${escapeHtml(
             featured.date
           )}《${escapeHtml(cover.paper_name)}》${escapeHtml(cover.edition)}" width="${cover.thumb_width}" height="${
             cover.thumb_height
