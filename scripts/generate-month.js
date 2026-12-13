@@ -9,8 +9,10 @@ import {
   getOutputDir,
   locateDateNewsClips,
 } from '../src/summarizer.js';
-import { fileExists, logger, readJson } from '../src/utils.js';
-import { generateXhsCards } from '../src/xhs-cards.js';
+import { fileExists, logger, readJson, tryImportOptional } from '../src/utils.js';
+
+const xhsCardsMod = await tryImportOptional('../src/xhs-cards.js', import.meta.url);
+const generateXhsCards = xhsCardsMod?.generateXhsCards || null;
 
 function getMonthRange(monthStr) {
   const m = /^(\d{4})-(\d{2})$/.exec(String(monthStr || '').trim());
@@ -94,7 +96,7 @@ async function processSingleDay(date, options) {
     }
   }
 
-  if (!options.skipCards) {
+  if (generateXhsCards && !options.skipCards) {
     try {
       await generateXhsCards(date, { force: options.forceCards || Boolean(digestRes) });
     } catch (err) {

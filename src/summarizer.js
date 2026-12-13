@@ -11,7 +11,6 @@ import {
   refineVerticalNewsBox,
 } from './clipper.js';
 import { ensureEnhancedScan } from './image-enhance.js';
-import { generateXhsCover } from './cover-generator.js';
 import { buildXhsCoverPrompt, extractCoverKeywords } from './cover-prompt.js';
 import { runKnowledgeAnchoredExtraction } from './knowledge.js';
 import { proofreadDigest } from './proofreader.js';
@@ -23,9 +22,13 @@ import {
   logger,
   readJson,
   sanitizeFilename,
+  tryImportOptional,
   withRetry,
   writeJsonAtomic,
 } from './utils.js';
+
+const coverGeneratorMod = await tryImportOptional('./cover-generator.js', import.meta.url);
+const generateXhsCover = coverGeneratorMod?.generateXhsCover || null;
 
 const execFileAsync = promisify(execFile);
 
@@ -1899,14 +1902,16 @@ export async function saveManualHundredYearsDigest(date, markdownContent, option
   logger.success(`《百年前的今天》手动采纳汇总稿已保存至：${markdownPath}`);
 
   let xhsCover = null;
-  try {
-    xhsCover = await generateXhsCover(date, {
-      digestMarkdown: fullContent,
-      force: true,
-      promptOnly: Boolean(options.skipCoverImage),
-    });
-  } catch (err) {
-    logger.warn(`自动生成小红书封面头图失败（汇总稿已保存）：${err.message}`);
+  if (generateXhsCover) {
+    try {
+      xhsCover = await generateXhsCover(date, {
+        digestMarkdown: fullContent,
+        force: true,
+        promptOnly: Boolean(options.skipCoverImage),
+      });
+    } catch (err) {
+      logger.warn(`自动生成小红书封面头图失败（汇总稿已保存）：${err.message}`);
+    }
   }
 
   return { markdownPath, content: fullContent, xhsCover };
@@ -2183,14 +2188,22 @@ export async function generateHundredYearsDigest(date, options = {}) {
     markdownPath = path.join(outputDir, `${date}_百年前的今天_汇总稿.md`);
     await fs.writeFile(markdownPath, fullMarkdown, 'utf-8');
     logger.success(`《百年前的今天》汇总稿已保存至：${markdownPath}`);
-    try {
-      xhsCover = await generateXhsCover(date, {
-        digestMarkdown: fullMarkdown,
-        force: true,
-        promptOnly: Boolean(options.skipCoverImage),
-      });
-    } catch (err) {
-      logger.warn(`自动生成小红书封面头图失败（汇总稿已保存）：${err.message}`);
+    if (generateXhsCover) {
+      try {
+        xhsCover = await generateXhsCover(date, {
+          digestMarkdown: fullMarkdown,
+          force: true,
+          promptOnly: Boolean(options.skipCoverImage),
+        });
+      } catch (err) {
+        logger.warn(`自动生成小红书封面头图失败（汇总稿已保存）：${err.message}`);
+        xhsCover = buildXhsCoverPrompt({
+          date,
+          minguoDate: meta.minguo_date || '',
+          digestMarkdown: fullMarkdown,
+        });
+      }
+    } else {
       xhsCover = buildXhsCoverPrompt({
         date,
         minguoDate: meta.minguo_date || '',

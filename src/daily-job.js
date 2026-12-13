@@ -3,7 +3,6 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
-import { generateXhsCover } from './cover-generator.js';
 import { buildPublicStaticSite } from './public-site/build.js';
 import { scrapeTimeline } from './scraper.js';
 import {
@@ -12,15 +11,22 @@ import {
   locateDateNewsClips,
   normalizeDigestStyle,
 } from './summarizer.js';
-import { generateXhsCards } from './xhs-cards.js';
-import { generateXhsLivelihoodPost, generateXhsPoliticsPost } from './xhs-livelihood.js';
 import {
   fileExists,
   getHundredYearsAgoDate,
   isDirectRun,
   logger,
   parseEditionsSpec,
+  tryImportOptional,
 } from './utils.js';
+
+const coverGeneratorMod = await tryImportOptional('./cover-generator.js', import.meta.url);
+const xhsCardsMod = await tryImportOptional('./xhs-cards.js', import.meta.url);
+const xhsLivelihoodMod = await tryImportOptional('./xhs-livelihood.js', import.meta.url);
+const generateXhsCover = coverGeneratorMod?.generateXhsCover || null;
+const generateXhsCards = xhsCardsMod?.generateXhsCards || null;
+const generateXhsLivelihoodPost = xhsLivelihoodMod?.generateXhsLivelihoodPost || null;
+const generateXhsPoliticsPost = xhsLivelihoodMod?.generateXhsPoliticsPost || null;
 
 const execFileAsync = promisify(execFile);
 
@@ -106,15 +112,17 @@ export async function runDailyJob(options = {}) {
     }
   }
 
-  // 3. 确保小红书 3:4 封面 Prompt（及可选封面图）最新就绪
-  const coverRes = await generateXhsCover(targetDate, {
-    promptOnly: noCover,
-    force: forceCover || generatedDigestNow,
-  });
+  // 3. 确保小红书 3:4 封面 Prompt（及可选封面图）最新就绪（运营模块存在时执行）
+  const coverRes = generateXhsCover
+    ? await generateXhsCover(targetDate, {
+        promptOnly: noCover,
+        force: forceCover || generatedDigestNow,
+      })
+    : null;
 
   // 3.5 生成小红书 3:4 复古报摘切片图文卡（不阻塞发布主链路）
   let xhsCardsCount = 0;
-  if (!noCards && (await fileExists(itemsJsonPath))) {
+  if (generateXhsCards && !noCards && (await fileExists(itemsJsonPath))) {
     try {
       const cardRes = await generateXhsCards(targetDate, {
         force: forceCards || generatedDigestNow,
@@ -128,20 +136,24 @@ export async function runDailyJob(options = {}) {
   // 3.6 生成小红书双轨内容（民生趣味主线 + 重大历史单帖，不阻塞发布主链路）
   let xhsLivelihood = null;
   let xhsPolitics = null;
-  if (!noCards && (await fileExists(itemsJsonPath))) {
-    try {
-      xhsLivelihood = await generateXhsLivelihoodPost(targetDate, {
-        force: forceCards || generatedDigestNow,
-      });
-    } catch (err) {
-      logger.warn(`小红书民生趣味帖生成失败，跳过并继续流水线：${err.message}`);
+  if ((generateXhsLivelihoodPost || generateXhsPoliticsPost) && !noCards && (await fileExists(itemsJsonPath))) {
+    if (generateXhsLivelihoodPost) {
+      try {
+        xhsLivelihood = await generateXhsLivelihoodPost(targetDate, {
+          force: forceCards || generatedDigestNow,
+        });
+      } catch (err) {
+        logger.warn(`小红书民生趣味帖生成失败，跳过并继续流水线：${err.message}`);
+      }
     }
-    try {
-      xhsPolitics = await generateXhsPoliticsPost(targetDate, {
-        force: forceCards || generatedDigestNow,
-      });
-    } catch (err) {
-      logger.warn(`小红书重大历史单帖生成失败，跳过并继续流水线：${err.message}`);
+    if (generateXhsPoliticsPost) {
+      try {
+        xhsPolitics = await generateXhsPoliticsPost(targetDate, {
+          force: forceCards || generatedDigestNow,
+        });
+      } catch (err) {
+        logger.warn(`小红书重大历史单帖生成失败，跳过并继续流水线：${err.message}`);
+      }
     }
   }
 

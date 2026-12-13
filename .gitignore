@@ -22,6 +22,7 @@ docs/*-publish-runbook.md
 # 仅公开通用协作规则
 !docs/AGENTS.md
 
+
 # 视频渲染产物与本地大体积素材（不随公开仓库提交）
 video/node_modules/
 video/out/

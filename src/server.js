@@ -6,9 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { generateXhsCover } from './cover-generator.js';
 import { buildXhsCoverPrompt } from './cover-prompt.js';
-import { generateXhsCards, loadDateXhsCards } from './xhs-cards.js';
 import { expandDateRange, parsePaperFilter } from './scraper.js';
 import {
   extractDateNewsItems,
@@ -33,6 +31,7 @@ import {
   parseEditionsSpec,
   readJson,
   sanitizeFilename,
+  tryImportOptional,
   toMinguoDate,
 } from './utils.js';
 
@@ -925,7 +924,12 @@ export async function startServer(options = {}) {
             return;
           }
           try {
-            const cardRes = await generateXhsCards(date, {
+            const xhsCardsMod = await tryImportOptional('./xhs-cards.js', import.meta.url);
+            if (!xhsCardsMod?.generateXhsCards) {
+              sendJson(res, 501, { error: '当前环境未启用小红书切片图文卡模块' });
+              return;
+            }
+            const cardRes = await xhsCardsMod.generateXhsCards(date, {
               force: Boolean(body?.force),
               maxCards: body?.maxCards,
             });
@@ -1044,10 +1048,15 @@ export async function startServer(options = {}) {
             return;
           }
           try {
+            const coverMod = await tryImportOptional('./cover-generator.js', import.meta.url);
+            if (!coverMod?.generateXhsCover) {
+              sendJson(res, 501, { error: '当前环境未启用封面图生成模块' });
+              return;
+            }
             const keywords = Array.isArray(body?.keywords)
               ? body.keywords.map((s) => String(s || '').trim()).filter(Boolean)
               : null;
-            const resCover = await generateXhsCover(date, { keywords, force: true });
+            const resCover = await coverMod.generateXhsCover(date, { keywords, force: true });
             const imageUrl = resCover.imagePath
               ? `/output/${encodeURIComponent(path.basename(resCover.imagePath))}?v=${Date.now()}`
               : null;
@@ -1106,7 +1115,8 @@ export async function startServer(options = {}) {
           sendJson(res, 400, { error: '请提供有效的 YYYY-MM-DD 日期参数' });
           return;
         }
-        const raw = await loadDateXhsCards(dateParam);
+        const xhsCardsMod = await tryImportOptional('./xhs-cards.js', import.meta.url);
+        const raw = xhsCardsMod?.loadDateXhsCards ? await xhsCardsMod.loadDateXhsCards(dateParam) : null;
         const cardsData = raw
           ? {
               ...raw,

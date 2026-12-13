@@ -445,3 +445,18 @@ export function getHundredYearsAgoDate({ offsetDays = 0, baseDate = new Date() }
     minguo: toMinguoDate(isoDate),
   };
 }
+
+/**
+ * 尝试动态加载可选模块（如内部平台运营扩展模块）；仅当模块文件不存在时返回 null。
+ */
+export async function tryImportOptional(relativePath, fromMetaUrl) {
+  try {
+    const resolved = new URL(relativePath, fromMetaUrl).href;
+    return await import(resolved);
+  } catch (err) {
+    if (err?.code === 'ERR_MODULE_NOT_FOUND' || err?.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
