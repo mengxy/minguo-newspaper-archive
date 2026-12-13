@@ -116,7 +116,9 @@ function buildLivelihoodPrompt(date, minguoDate, livelihoodItems) {
     '      "title": "卡片小标题（10~16字）",',
     '      "highlight": "1个最吸睛的数字或短句（4~10字，如：头奖 20,000 元）",',
     '      "body": "60~110字白话解读，通俗有趣、有生活代入感",',
-    '      "source_item_id": "对应的item_id（如 item_09，若为综合总结可为空字符串）"',
+    '      "source_item_id": "对应的item_id（如 item_09，若为综合总结可为空字符串）",',
+    '      "layout": "top-text 或 bottom-text（建议卡片1用top-text、卡片2用bottom-text、卡片3用top-text交替排版）",',
+    '      "scene_prompt": "3:4 vertical vintage Chinese gouache-and-ink editorial illustration in English depicting THIS card\'s exact 1926 scene, warm nostalgic palette on aged cream paper, leaving the upper 52% (for top-text) or lower 52% (for bottom-text) as clean soft warm parchment negative space fading smoothly into the detailed illustration in the other half, NO text, NO letters, NO numbers, NO watermarks, NO URLs"',
     '    }',
     '  ]',
     '}',
@@ -152,17 +154,25 @@ function buildPoliticsPrompt(date, minguoDate, majorItems) {
   return { systemPrompt, userPrompt };
 }
 
-async function findExistingSceneBg(outputDir, date) {
-  const candidates = [
-    path.join(outputDir, `${date}_小红书民生封面_底图.png`),
-    path.join(outputDir, `${date}_小红书民生封面_底图.jpg`),
-    path.join(outputDir, `${date}_小红书民生封面_底图.jpeg`),
-    path.join(outputDir, `${date}_小红书民生封面_底图.webp`),
-  ];
-  for (const p of candidates) {
+async function findExistingImage(dir, baseName) {
+  const exts = ['.png', '.jpg', '.jpeg', '.webp'];
+  for (const ext of exts) {
+    const p = path.join(dir, `${baseName}${ext}`);
     if (await fileExists(p)) return p;
   }
   return null;
+}
+
+async function findExistingSceneBg(outputDir, date) {
+  return findExistingImage(outputDir, `${date}_小红书民生封面_底图`);
+}
+
+async function imageFileToDataUrl(filePath) {
+  if (!filePath) return '';
+  const ext = path.extname(filePath).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  const buf = await fs.readFile(filePath);
+  return `data:${mime};base64,${buf.toString('base64')}`;
 }
 
 function buildSceneCoverHtml({ dateBadge, line1, line2, subtitle, bgDataUrl }) {
@@ -275,8 +285,234 @@ function buildSceneCoverHtml({ dateBadge, line1, line2, subtitle, bgDataUrl }) {
 </html>`;
 }
 
-function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, body, sourceLabel, clipDataUrl }) {
+function buildStoryCardHtml({
+  dateBadge,
+  index,
+  total,
+  tag,
+  title,
+  highlight,
+  body,
+  sourceLabel,
+  clipDataUrl,
+  bgDataUrl,
+  layout = 'top-text',
+}) {
   const idxBadge = `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+  const isBottomText = layout === 'bottom-text';
+
+  if (bgDataUrl) {
+    const scrimGradient = isBottomText
+      ? `linear-gradient(
+          180deg,
+          rgba(22, 17, 12, 0.24) 0%,
+          rgba(22, 17, 12, 0.00) 14%,
+          rgba(245, 238, 222, 0.00) 36%,
+          rgba(245, 238, 222, 0.68) 49%,
+          rgba(245, 238, 222, 0.94) 60%,
+          rgba(245, 238, 222, 0.98) 100%
+        )`
+      : `linear-gradient(
+          180deg,
+          rgba(245, 238, 222, 0.98) 0%,
+          rgba(245, 238, 222, 0.94) 37%,
+          rgba(245, 238, 222, 0.68) 50%,
+          rgba(245, 238, 222, 0.00) 64%,
+          rgba(22, 17, 12, 0.00) 86%,
+          rgba(22, 17, 12, 0.48) 100%
+        )`;
+
+    const clipPinHtml = clipDataUrl
+      ? `<div class="clip-pin ${isBottomText ? 'clip-pin-top' : 'clip-pin-bottom'}">
+          <img src="${clipDataUrl}" alt="原报切片" />
+          <div class="clip-pin-cap">原报实证 · ${escapeHtml(sourceLabel || '百年前原报')}</div>
+        </div>`
+      : '';
+
+    return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1200px;
+    height: 1600px;
+    overflow: hidden;
+    background: #f5eede;
+    color: #1f1710;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  }
+  .canvas {
+    position: relative;
+    width: 1200px;
+    height: 1600px;
+    background-image: url("${bgDataUrl}");
+    background-size: cover;
+    background-position: center;
+  }
+  .scrim {
+    position: absolute;
+    inset: 0;
+    background: ${scrimGradient};
+    z-index: 1;
+  }
+  .editorial-frame {
+    position: absolute;
+    inset: 28px;
+    border: 1.5px solid rgba(107, 78, 43, 0.30);
+    pointer-events: none;
+    z-index: 4;
+  }
+  .top-bar {
+    position: absolute;
+    top: 56px;
+    left: 68px;
+    right: 68px;
+    z-index: 3;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: ${isBottomText ? '0' : '22px'};
+    border-bottom: ${isBottomText ? 'none' : '2px solid rgba(107, 78, 43, 0.24)'};
+  }
+  .tag {
+    padding: 9px 22px;
+    background: #922b18;
+    color: #fff7ea;
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 28px;
+    font-weight: 400;
+    border-radius: 6px;
+    letter-spacing: 0.08em;
+    box-shadow: 0 4px 14px rgba(146, 43, 24, 0.28);
+  }
+  .idx {
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 28px;
+    letter-spacing: 0.08em;
+    ${
+      isBottomText
+        ? 'padding: 7px 18px; border-radius: 999px; background: rgba(24, 18, 12, 0.62); color: #f7ebd2; border: 1px solid rgba(255, 240, 210, 0.28);'
+        : 'color: #6b5438;'
+    }
+  }
+  .text-zone {
+    position: absolute;
+    left: 68px;
+    right: 68px;
+    z-index: 3;
+    ${isBottomText ? 'bottom: 112px;' : 'top: 162px;'}
+  }
+  .title {
+    font-family: "Huiwen-mincho", "汇文明朝体", "Songti SC", serif;
+    font-size: 66px;
+    font-weight: 400;
+    line-height: 1.24;
+    color: #19120c;
+    margin-bottom: 24px;
+    letter-spacing: 0.01em;
+    text-wrap: pretty;
+  }
+  .highlight-box {
+    display: inline-flex;
+    align-items: center;
+    padding: 15px 28px;
+    background: linear-gradient(90deg, rgba(146, 43, 24, 0.13), rgba(196, 145, 62, 0.10));
+    border-left: 8px solid #922b18;
+    font-family: "Huiwen-mincho", "汇文明朝体", "Songti SC", serif;
+    font-size: 50px;
+    font-weight: 400;
+    color: #8f2614;
+    margin-bottom: 26px;
+    letter-spacing: 0.02em;
+  }
+  .body {
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 44px;
+    line-height: 1.66;
+    color: #241c14;
+    letter-spacing: 0.02em;
+    text-wrap: pretty;
+  }
+  .clip-pin {
+    position: absolute;
+    right: 64px;
+    z-index: 3;
+    background: #f7f1e3;
+    padding: 10px 10px 8px;
+    border: 1.5px solid rgba(107, 78, 43, 0.45);
+    box-shadow: 0 16px 38px rgba(18, 12, 6, 0.36);
+    transform: rotate(-1.6deg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: 340px;
+  }
+  .clip-pin-bottom {
+    bottom: 126px;
+  }
+  .clip-pin-top {
+    top: 132px;
+  }
+  .clip-pin img {
+    max-width: 312px;
+    max-height: 460px;
+    object-fit: contain;
+    display: block;
+  }
+  .clip-pin-cap {
+    margin-top: 8px;
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 20px;
+    color: #5a4630;
+    text-align: center;
+    letter-spacing: 0.03em;
+  }
+  .footer-bar {
+    position: absolute;
+    left: 68px;
+    right: 68px;
+    bottom: 46px;
+    z-index: 3;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 26px;
+    letter-spacing: 0.06em;
+    ${
+      isBottomText
+        ? 'padding-top: 18px; border-top: 1.5px solid rgba(107, 78, 43, 0.24); color: #66523a;'
+        : 'padding: 10px 22px; border-radius: 10px; background: rgba(20, 15, 10, 0.68); border: 1px solid rgba(255, 240, 210, 0.24); color: #f4e6c8;'
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="scrim"></div>
+    <div class="editorial-frame"></div>
+    <div class="top-bar">
+      <div class="tag">${escapeHtml(tag)}</div>
+      <div class="idx">${escapeHtml(idxBadge)}</div>
+    </div>
+    <div class="text-zone">
+      <div class="title">${escapeHtml(title)}</div>
+      ${highlight ? `<div class="highlight-box">${escapeHtml(highlight)}</div>` : ''}
+      <div class="body">${escapeHtml(body)}</div>
+    </div>
+    ${clipPinHtml}
+    <div class="footer-bar">
+      <span>${escapeHtml(dateBadge)}</span>
+      <span>${escapeHtml(sourceLabel || '百年前的今天')}</span>
+    </div>
+  </div>
+</body>
+</html>`;
+  }
+
+  // Fallback parchment layout (when no AI background image is available)
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -302,58 +538,66 @@ function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, bo
   .frame {
     flex: 1;
     border: 3px solid #6b4e2b;
-    padding: 46px 52px;
+    padding: 50px 56px;
     display: flex;
     flex-direction: column;
-    background: rgba(255, 252, 244, 0.78);
+    justify-content: space-between;
+    background: rgba(255, 252, 244, 0.82);
     position: relative;
   }
   .top-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding-bottom: 22px;
+    padding-bottom: 24px;
     border-bottom: 2px solid rgba(107, 78, 43, 0.25);
-    margin-bottom: 34px;
   }
   .tag {
-    padding: 8px 20px;
-    background: #8c2d19;
+    padding: 9px 22px;
+    background: #922b18;
     color: #fff6e8;
-    font-size: 26px;
-    font-weight: 700;
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 28px;
     border-radius: 6px;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.06em;
   }
   .idx {
-    font-size: 26px;
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 28px;
     color: #6b563c;
-    font-weight: 600;
+  }
+  .main-content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 36px 0;
   }
   .title {
     font-family: "Huiwen-mincho", "汇文明朝体", "Songti SC", serif;
-    font-size: 56px;
+    font-size: 66px;
     font-weight: 400;
-    line-height: 1.28;
+    line-height: 1.24;
     color: #1f1710;
-    margin-bottom: 28px;
+    margin-bottom: 30px;
   }
   .highlight-box {
-    padding: 24px 30px;
-    background: linear-gradient(90deg, rgba(140, 45, 25, 0.11), rgba(196, 145, 62, 0.09));
-    border-left: 8px solid #8c2d19;
+    align-self: flex-start;
+    padding: 18px 30px;
+    background: linear-gradient(90deg, rgba(146, 43, 24, 0.12), rgba(196, 145, 62, 0.09));
+    border-left: 8px solid #922b18;
     font-family: "Huiwen-mincho", "汇文明朝体", "Songti SC", serif;
-    font-size: 46px;
+    font-size: 50px;
     font-weight: 400;
-    color: #8c2d19;
-    margin-bottom: 32px;
+    color: #8f2614;
+    margin-bottom: 34px;
   }
   .body {
     font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
-    font-size: 35px;
-    line-height: 1.72;
+    font-size: 44px;
+    line-height: 1.7;
     color: #2f261d;
-    margin-bottom: 32px;
+    margin-bottom: 34px;
   }
   .clip-wrap {
     flex: 1;
@@ -369,7 +613,7 @@ function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, bo
   }
   .clip-wrap img {
     max-width: 100%;
-    max-height: 520px;
+    max-height: 460px;
     object-fit: contain;
     box-shadow: 0 6px 20px rgba(0,0,0,0.12);
   }
@@ -380,10 +624,12 @@ function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, bo
     font-weight: 600;
   }
   .footer {
-    margin-top: 26px;
+    padding-top: 22px;
+    border-top: 1.5px solid rgba(107, 78, 43, 0.22);
     display: flex;
     justify-content: space-between;
-    font-size: 24px;
+    font-family: "KingHwa_OldSong", "京华老宋体", "Songti SC", serif;
+    font-size: 26px;
     color: #705c43;
   }
 </style>
@@ -395,14 +641,16 @@ function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, bo
         <div class="tag">${escapeHtml(tag)}</div>
         <div class="idx">${escapeHtml(idxBadge)}</div>
       </div>
-      <div class="title">${escapeHtml(title)}</div>
-      ${highlight ? `<div class="highlight-box">${escapeHtml(highlight)}</div>` : ''}
-      <div class="body">${escapeHtml(body)}</div>
-      ${
-        clipDataUrl
-          ? `<div class="clip-wrap"><img src="${clipDataUrl}" alt="原报切片" /><div class="clip-cap">原报实证 · ${escapeHtml(sourceLabel || '百年前原报')}</div></div>`
-          : ''
-      }
+      <div class="main-content">
+        <div class="title">${escapeHtml(title)}</div>
+        ${highlight ? `<div class="highlight-box">${escapeHtml(highlight)}</div>` : ''}
+        <div class="body">${escapeHtml(body)}</div>
+        ${
+          clipDataUrl
+            ? `<div class="clip-wrap"><img src="${clipDataUrl}" alt="原报切片" /><div class="clip-cap">原报实证 · ${escapeHtml(sourceLabel || '百年前原报')}</div></div>`
+            : ''
+        }
+      </div>
       <div class="footer">
         <span>${escapeHtml(dateBadge)}</span>
         <span>${escapeHtml(sourceLabel || '百年前的今天')}</span>
@@ -413,7 +661,7 @@ function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, bo
 </html>`;
 }
 
-async function generateNanoBananaSceneBg(date, prompt, outputDir) {
+async function generateNanoBananaImage({ prompt, outputDir, baseName, label }) {
   const keys = [
     process.env.GEMINI_API_KEY,
     process.env.GEMINI_API_KEY_BACKUP,
@@ -436,7 +684,7 @@ async function generateNanoBananaSceneBg(date, prompt, outputDir) {
     });
 
     try {
-      logger.info(`正在调用 ${model}（${keyLabel}）生成小红书 3:4 民生场景底图...`);
+      logger.info(`正在调用 ${model}（${keyLabel}）生成${label}...`);
       const resp = await ai.interactions.create({
         model,
         input: prompt,
@@ -479,10 +727,10 @@ async function generateNanoBananaSceneBg(date, prompt, outputDir) {
       }
 
       const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
-      const destPath = path.join(outputDir, `${date}_小红书民生封面_底图.${ext}`);
+      const destPath = path.join(outputDir, `${baseName}.${ext}`);
       await ensureDir(outputDir);
       await fs.writeFile(destPath, Buffer.from(b64, 'base64'));
-      logger.success(`Nano Banana 场景底图已保存（${keyLabel}）：${destPath}`);
+      logger.success(`Nano Banana ${label}已保存（${keyLabel}）：${destPath}`);
       return destPath;
     } catch (err) {
       lastErr = err;
@@ -493,7 +741,52 @@ async function generateNanoBananaSceneBg(date, prompt, outputDir) {
   throw lastErr || new Error(`${model} 生图失败`);
 }
 
-async function renderLivelihoodVisuals(date, minguoDate, postData, items) {
+async function generateNanoBananaSceneBg(date, prompt, outputDir) {
+  return generateNanoBananaImage({
+    prompt,
+    outputDir,
+    baseName: `${date}_小红书民生封面_底图`,
+    label: '小红书 3:4 民生场景底图',
+  });
+}
+
+async function synthesizeCardScenePrompt({ date, card, layout, hasClip }) {
+  const cleanZone =
+    layout === 'bottom-text'
+      ? 'the lower 52% smoothly fades into clean, uncluttered warm aged cream parchment paper (#f5eede) with subtle paper grain for Chinese text overlay, while the upper 48% holds the rich detailed vintage illustration'
+      : hasClip
+        ? 'the upper 52% is clean, uncluttered warm aged cream parchment paper (#f5eede) with subtle paper grain for Chinese text overlay, while the lower 48% holds the rich detailed vintage illustration with its main focal subject composed slightly left-of-center'
+        : 'the upper 52% is clean, uncluttered warm aged cream parchment paper (#f5eede) with subtle paper grain for Chinese text overlay, while the lower 48% holds the rich detailed vintage illustration';
+
+  if (card?.scene_prompt && String(card.scene_prompt).trim().length > 30) {
+    return `${String(card.scene_prompt).trim()}. Composition rule: ${cleanZone}. Strictly NO text, NO Chinese characters, NO letters, NO digits, NO watermarks, NO URLs.`;
+  }
+
+  try {
+    const llmRes = await callTextLlm({
+      systemPrompt:
+        'You are an editorial art director writing concise English image-generation prompts for 1920s Republic of China vintage gouache-and-ink magazine illustrations. Output ONLY the English prompt sentence(s), no markdown or explanation.',
+      userPrompt: [
+        `Date: ${date}`,
+        `Card Title: ${card?.title || ''}`,
+        `Highlight: ${card?.highlight || ''}`,
+        `Story: ${card?.body || ''}`,
+        '',
+        `Write a vivid 3:4 vertical vintage Chinese gouache-and-ink editorial illustration prompt in English depicting this exact 1920s everyday life scene with warm nostalgic colors and rich period props. Ensure ${cleanZone}. Strictly NO text, NO letters, NO numbers, NO watermarks, NO URLs.`,
+      ].join('\n'),
+      temperature: 0.4,
+      label: `小红书卡片配图提示词(${date})`,
+    });
+    const text = String(llmRes?.text || '').trim().replace(/^["']|["']$/g, '');
+    if (text.length > 30) return text;
+  } catch (err) {
+    logger.warn(`卡片场景提示词生成失败，使用通用复古画报提示词：${err.message}`);
+  }
+
+  return `3:4 vertical vintage 1920s Chinese gouache-and-ink editorial illustration inspired by everyday Republic of China city life, warm amber lamplight, nostalgic period details, gentle aged newsprint texture, ${cleanZone}, strictly NO text, NO letters, NO numbers, NO watermarks, NO URLs`;
+}
+
+async function renderLivelihoodVisuals(date, minguoDate, postData, items, options = {}) {
   const outputDir = getOutputDir();
   const dateBadge = `${date.replace(/-/g, '.')} · ${minguoDate || '民国时期'}`;
   let bgPath = await findExistingSceneBg(outputDir, date);
@@ -504,13 +797,7 @@ async function renderLivelihoodVisuals(date, minguoDate, postData, items) {
       logger.warn(`Nano Banana 场景底图生成失败，回退渐变版式封面：${err.message}`);
     }
   }
-  let bgDataUrl = '';
-  if (bgPath) {
-    const ext = path.extname(bgPath).toLowerCase();
-    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-    const buf = await fs.readFile(bgPath);
-    bgDataUrl = `data:${mime};base64,${buf.toString('base64')}`;
-  }
+  const bgDataUrl = await imageFileToDataUrl(bgPath);
 
   const coverPath = path.join(outputDir, `${date}_小红书民生头图.png`);
   const cardsDir = path.join(outputDir, 'xhs-cards', `${date}-livelihood`);
@@ -519,6 +806,76 @@ async function renderLivelihoodVisuals(date, minguoDate, postData, items) {
   const itemMap = new Map((items || []).map((it) => [it.id, it]));
   const clipsDir = path.join(outputDir, 'clips', date);
   const cards = Array.isArray(postData.story_cards) ? postData.story_cards : [];
+
+  // Prepare per-card clip & AI scene background before opening browser
+  const preparedCards = [];
+  const cardBgFiles = [];
+  for (let i = 0; i < cards.length; i++) {
+    const card = cards[i];
+    const linkedItem = card.source_item_id ? itemMap.get(card.source_item_id) : null;
+    let clipDataUrl = '';
+    let sourceLabel = '';
+
+    if (linkedItem) {
+      sourceLabel = (linkedItem.sources || [])
+        .map((s) => `《${s.paper_name}》${s.edition || ''}`)
+        .join(' / ');
+      for (const src of linkedItem.sources || []) {
+        if (!src.clip_file) continue;
+        const cp = path.join(clipsDir, src.clip_file);
+        if (!(await fileExists(cp))) continue;
+        let targetPath = cp;
+        try {
+          const enh = await ensureEnhancedScan(cp);
+          if (enh.enhanced && enh.path) targetPath = enh.path;
+        } catch {
+          // fallback to original clip
+        }
+        clipDataUrl = await imageFileToDataUrl(targetPath);
+        break;
+      }
+    }
+
+    const layout =
+      card.layout === 'bottom-text' || card.layout === 'top-text'
+        ? card.layout
+        : i % 2 === 1
+          ? 'bottom-text'
+          : 'top-text';
+    card.layout = layout;
+
+    const cardBgBase = `card_${String(i + 1).padStart(2, '0')}_bg`;
+    let cardBgPath = options.forceCardBg ? null : await findExistingImage(cardsDir, cardBgBase);
+    if (!cardBgPath && !options.noCardBg) {
+      const cardPrompt = await synthesizeCardScenePrompt({
+        date,
+        card,
+        layout,
+        hasClip: Boolean(clipDataUrl),
+      });
+      card.scene_prompt = cardPrompt;
+      try {
+        cardBgPath = await generateNanoBananaImage({
+          prompt: cardPrompt,
+          outputDir: cardsDir,
+          baseName: cardBgBase,
+          label: `小红书卡片 ${i + 1}/${cards.length} 场景底图`,
+        });
+      } catch (err) {
+        logger.warn(`卡片 ${i + 1} 场景底图生成失败，回退复古纸面版式：${err.message}`);
+      }
+    }
+    const cardBgDataUrl = await imageFileToDataUrl(cardBgPath);
+    if (cardBgPath) cardBgFiles.push(cardBgPath);
+
+    preparedCards.push({
+      card,
+      clipDataUrl,
+      sourceLabel,
+      layout,
+      cardBgDataUrl,
+    });
+  }
 
   const browser = await launchHeadlessBrowser();
   const cardFiles = [];
@@ -540,46 +897,21 @@ async function renderLivelihoodVisuals(date, minguoDate, postData, items) {
     await page.evaluate(() => document.fonts?.ready);
     await page.screenshot({ path: coverPath, type: 'png' });
 
-    // 2. Render story + clip verification cards
-    for (let i = 0; i < cards.length; i++) {
-      const card = cards[i];
-      const linkedItem = card.source_item_id ? itemMap.get(card.source_item_id) : null;
-      let clipDataUrl = '';
-      let sourceLabel = '';
-
-      if (linkedItem) {
-        sourceLabel = (linkedItem.sources || [])
-          .map((s) => `《${s.paper_name}》${s.edition || ''}`)
-          .join(' / ');
-        for (const src of linkedItem.sources || []) {
-          if (!src.clip_file) continue;
-          const cp = path.join(clipsDir, src.clip_file);
-          if (!(await fileExists(cp))) continue;
-          let targetPath = cp;
-          try {
-            const enh = await ensureEnhancedScan(cp);
-            if (enh.enhanced && enh.path) targetPath = enh.path;
-          } catch {
-            // fallback to original clip
-          }
-          const buf = await fs.readFile(targetPath);
-          const ext = path.extname(targetPath).toLowerCase();
-          const mime = ext === '.png' ? 'image/png' : 'image/jpeg';
-          clipDataUrl = `data:${mime};base64,${buf.toString('base64')}`;
-          break;
-        }
-      }
-
+    // 2. Render illustrated story + clip verification cards
+    for (let i = 0; i < preparedCards.length; i++) {
+      const { card, clipDataUrl, sourceLabel, layout, cardBgDataUrl } = preparedCards[i];
       const cardHtml = buildStoryCardHtml({
         dateBadge,
         index: i,
-        total: cards.length,
+        total: preparedCards.length,
         tag: card.tag || '民国生活',
         title: card.title || '',
         highlight: card.highlight || '',
         body: card.body || '',
         sourceLabel,
         clipDataUrl,
+        bgDataUrl: cardBgDataUrl,
+        layout,
       });
       const cardFile = `card_${String(i + 1).padStart(2, '0')}.png`;
       const cardOut = path.join(cardsDir, cardFile);
@@ -592,7 +924,7 @@ async function renderLivelihoodVisuals(date, minguoDate, postData, items) {
     await browser.close();
   }
 
-  return { coverPath, coverBgPath: bgPath, cardsDir, cardFiles };
+  return { coverPath, coverBgPath: bgPath, cardsDir, cardFiles, cardBgFiles };
 }
 
 export async function generateXhsLivelihoodPost(date, options = {}) {
@@ -638,7 +970,10 @@ export async function generateXhsLivelihoodPost(date, options = {}) {
     postData = parseJsonObjectFromLlm(llmRes.text);
   }
 
-  const visuals = await renderLivelihoodVisuals(safeDate, minguoDate, postData, itemsData.items);
+  const visuals = await renderLivelihoodVisuals(safeDate, minguoDate, postData, itemsData.items, {
+    forceCardBg: Boolean(options.forceCardBg),
+    noCardBg: Boolean(options.noCardBg),
+  });
 
   const mdLines = [
     `# ${postData.hook_title}`,
@@ -749,6 +1084,8 @@ async function runCli() {
       date: { type: 'string' },
       force: { type: 'boolean', default: false },
       'rerender-only': { type: 'boolean', default: false },
+      'force-card-bg': { type: 'boolean', default: false },
+      'no-card-bg': { type: 'boolean', default: false },
       'no-politics': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -769,6 +1106,8 @@ async function runCli() {
   const livelihoodRes = await generateXhsLivelihoodPost(targetDate, {
     force: values.force,
     rerenderOnly: values['rerender-only'],
+    forceCardBg: values['force-card-bg'],
+    noCardBg: values['no-card-bg'],
   });
   let politicsRes = { skipped: true, reason: '--no-politics' };
   if (!values['no-politics']) {

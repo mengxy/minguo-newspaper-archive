@@ -1185,7 +1185,7 @@ export async function startServer(options = {}) {
       }
 
       if (pathname.startsWith('/xhs-cards/')) {
-        const match = /^\/xhs-cards\/(\d{4}-\d{2}-\d{2})\/([a-zA-Z0-9._-]+)$/.exec(pathname);
+        const match = /^\/xhs-cards\/(\d{4}-\d{2}-\d{2}(?:-livelihood)?)\/([a-zA-Z0-9._-]+)$/.exec(pathname);
         if (!match) {
           sendJson(res, 403, { error: 'Invalid xhs-card path' });
           return;
