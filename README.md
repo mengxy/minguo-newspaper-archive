@@ -9,27 +9,11 @@
 
 ---
 
+[项目知识索引](memory/MEMORY.md) · [协作规则](docs/AGENTS.md)
+
 ## 系统架构与内外隔离设计
 
-```text
-官方史料库 (modernhistory.org.cn / read.nlc.cn)
-   │  Playwright 抓取原图 + 元数据
-   ▼
-本地 ./output/ (全量 1911-1949 资料 + 未来 7 天备稿)
-   ├──▶ 内网工作台 (src/server.js, port 3000)
-   │       ├─ 浏览全量历史档案 / 全屏高清缩放
-   │       ├─ 在线日期区间抓取与实时日志监控
-   │       └─ 多模态 AI 汇稿 & Prompt 微调实验室 (data/digest_prompts.json)
-   │
-   ├──▶ 外网静态构建 (npm run build:public -> dist-public/)
-   │       ├─ 仅导出 PUBLIC_SINCE_DATE (1926-11-29) ~ today100 日期
-   │       ├─ cwebp 压缩生成 480w/1280w WebP + SEO + _headers + today.json
-   │       └─ npm run cf:deploy ──▶ Cloudflare Workers + bainian.today
-   │
-   └──▶ 社媒 Bot 对接
-           ├─ 本地 MCP 客户端: npm run mcp (src/mcp/server.js)
-           └─ 远程 HTTP Bot: GET https://bainian.today/today.json
-```
+见[数据流与公开范围](memory/project_archive.md)。
 
 ---
 
@@ -154,26 +138,13 @@ npm run web
 # 或指定端口：node src/server.js --port 3000
 ```
 
-工作台核心能力：
-- **「百年前的今天」日更工作台**：自动计算百年前当日，一键抓取今日 1–4 版、备稿未来 7 天、生成/查看/复制当日汇总 Markdown。
-- **每日汇总 Prompt 微调 & 试跑实验室**：
-  - 支持对 `System Prompt`、`User Prompt` 模板（`xiaohongshu` / `x`）、送图上限与 `Temperature` 进行人肉微调；
-  - 实时预览当前选版清单（优先第 2、3 版时政要闻，兼顾第 1 版报头广告）；
-  - **试跑测试默认仅预览、不覆盖已发布汇总稿**，对比渲染效果与 Markdown 原文满意后可一键「保存为默认 Prompt」或「采纳覆盖正式汇总稿」。
-- **在线抓取控制台 & 实时监控**：自定义时间段（最多 62 天）、多选报刊与版次，实时进度条与彩色日志流。
-- **全量馆藏阅览**：涵盖 `1911–1949` 全部已抓历史节点，支持编年时间轴 / 画廊视图切换与无损缩放灯箱。
+见[内网工作台功能与试跑行为](memory/project_archive.md)。
 
 ---
 
 ## 公网站点构建与 Cloudflare 部署（`bainian.today`）
 
-外网站点已完全迁移至 **Cloudflare Workers Static Assets**，无需保留本地外网 Node 服务。
-
-### 核心发布策略与特性
-- **逐日发布隔离**：通过 `PUBLIC_SINCE_DATE=1926-11-29` 和 `PUBLIC_UNTIL_TODAY_100=true`，公网仅从 `1926-11-29` 开始记录并公开到“今日对应的百年前的今天”为止，此前历史资料及未来 7 天预抓备稿自动留在内网。
-- **极限加载与缓存**：原图转码为 `480px` 缩略图与 `1280px` 高清阅览 WebP（体积缩减约 90%+）；[`src/public-site/build.js`](src/public-site/build.js) 自动生成 `_headers` 对 `/media/*` 设置一年不可变缓存，并通过 `run_worker_first: ["/*", "!/media/*"]` 让全部图片流量走免费边缘直出。
-- **SEO 与安全防护**：内联关键 CSS、OpenGraph / Twitter Meta、JSON-LD (`WebSite` / `NewsArticle` / `BreadcrumbList`)、`sitemap.xml`、`feed.xml`；[`src/cloudflare/worker.js`](src/cloudflare/worker.js) 强制将 `www.bainian.today` 301 重定向至 `https://bainian.today`，并拦截 `/api/*` 返回 `404`。
-- **图文对照阅读**：正文提及 `《大公报》第2版` 等出处时自动转为可点击按钮，直接弹出对应原报高清缩放灯箱（支持 PC 滚轮/拖拽、手机双指捏合/双击放大）。
+见[发布策略、缓存与访问边界](memory/project_archive.md)。
 
 ### 构建与部署命令
 
@@ -206,13 +177,9 @@ npm run cf:deploy
   - 当日最新汇总：`https://bainian.today/today.json`
   - 单日归档汇总：`https://bainian.today/day/1926-11-29/digest.json`
 
-### 每日运营 SOP（含 AGY 每日 00:00 自动任务）
+### 每日运营
 
-已通过 AGY Automations 配置**每天凌晨 00:00 定时自动执行**：
-1. 运行 `node src/daily-job.js --no-cover --no-deploy` 自动抓取当日“百年前的今天”1–4 版并生成汇总稿与当日 `xhs_cover_prompt`（若已有则自动跳过重复抓/写）；
-2. 调用 AGY `image-generator` 按当日 `xhs_cover_prompt` 生成 3:4 小红书封面图存为 `output/<date>_小红书头图.png`（异常时自动回退 `node src/cover-generator.js`）；
-3. 运行 `npm run cf:deploy` 将当日日报、原报影印、封面头图与 `/today.json` 发布上线至 `https://bainian.today`；
-4. 社媒 Bot 通过 MCP 或 `https://bainian.today/today.json` 拉取当日图文包（含 `xhs_cover_image_url`）并分发到各平台。
+见[日更入口和早期 AGY 流程](memory/project_archive.md)。
 
 手动单步命令参考：
 ```bash
@@ -225,12 +192,4 @@ npm run daily -- --no-deploy                # 手动执行抓报+汇稿+生图�
 
 ## 双数据源覆盖与防坑机制
 
-默认 `LIBRARY_SOURCE=auto` 路由策略：
-- **《益世报》《华北日报》《新华日报》《大刚报》**：优先尝试国家图书馆 `read.nlc.cn` 获取超高清扫描原图；若该日期国图未收录，自动无缝回退至 `modernhistory.org.cn`。
-- **《申报》《大公报》《中央日报》《晨报》等 1,200 余种报刊**：通过 `modernhistory.org.cn` 解析 `fileCode`、日期目录与 IIIF 2.0 Manifest。
-
-关键实测保障：
-1. **精准锁定页次**：`modernhistory.org.cn` 优先读取 IIIF Manifest `sequences[0].canvases`；`read.nlc.cn` 自动过滤横版副刊（`Z01.jpg`）并按纯数字编号排序锁定 `001.jpg`、`002.jpg` 等。
-2. **IIIF 限额自适应**：自动读取目标页 `info.json` 的 `width`、`height` 与 `maxArea`，按最大不触发 HTTP 403 的合法宽度下载原图。
-3. **馆藏缺失快速跳过 (`ArchiveNotFoundError`)**：未创刊、休刊或平台未收录时立即记录 `unavailable_papers` 并继续同日其他报纸。
-4. **扩展配置**：可在 [config/selectors.js](config/selectors.js) 的 `modernhistory.paperAliases` 中补充报纸 `fileCode` 或调整 DOM 选择器。
+见[双源路由与抓取注意事项](memory/reference_sources.md)。
