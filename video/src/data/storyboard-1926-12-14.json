@@ -5,8 +5,8 @@
   "fps": 30,
   "width": 1080,
   "height": 1920,
-  "title": "1926年12月14日 · 百年前的今天",
-  "subtitle": "日皇病危 · 函谷激战 · 限期兑钞",
+  "title": "1926年12月14日 · 一块大洋能抽金表？",
+  "subtitle": "百年前冬夜的彩票、兑钞潮与电影院",
   "bgm": "assets/1926-12-14/audio/bgm.mp3",
   "sfx": {
     "press": "assets/1926-12-14/audio/sfx_press.wav",
@@ -18,83 +18,56 @@
   },
   "scenes": [
     {
-      "id": "v2_01_hook",
+      "id": "v3_01_hook",
       "type": "ai_intro",
-      "chapter": "1926·12·14",
-      "tag": "百年前的今天",
-      "headline": "日皇病危 · 银行限期兑钞",
-      "subline": "1926年12月14日 · 民国十五年",
-      "narration": "百年前的今天，日本全体阁员急赴行宫，上海银行突然限期兑钞过期作废。",
-      "ttsStyle": "brisk, punchy, urgent Chinese short-video documentary narrator, crisp fast pace, hooking viewer immediately",
-      "audio": "assets/1926-12-14/audio/v2_01_hook.wav",
-      "durationSec": 4.87,
-      "veoVideo": "assets/1926-12-14/veo/veo_01_intro.mp4",
-      "stillImage": "assets/1926-12-14/stills/still_01_intro.jpg",
+      "chapter": "民生头条",
+      "tag": "1926年12月14日",
+      "headline": "一块大洋能抽金表？",
+      "subline": "二奖竟比头奖还多一万！",
+      "narration": "一百年前的今天，一块大洋就能抽金表！更离谱的是，当天报纸上的彩票广告，二奖居然比头奖还多一万！",
+      "ttsStyle": "brisk, lively, curious Chinese short-video storyteller, punchy hook, energetic fast pace",
+      "audio": "assets/1926-12-14/audio/v3_01_hook.wav",
+      "durationSec": 7.23,
+      "veoVideo": "assets/1926-12-14/veo/veo_01_lottery.mp4",
+      "stillImage": "assets/1926-12-14/stills/still_v3_01_lottery.jpg",
       "kenBurns": {
-        "fromScale": 1.02,
-        "toScale": 1.14,
-        "fromX": -8,
-        "toX": 8
+        "fromScale": 1.03,
+        "toScale": 1.15,
+        "fromX": -10,
+        "toX": 10
       },
       "sfxCues": [
         {
           "key": "drum",
           "offsetSec": 0,
-          "volume": 0.6
+          "volume": 0.55
         },
         {
           "key": "press",
-          "offsetSec": 0.4,
-          "volume": 0.45
+          "offsetSec": 0.45,
+          "volume": 0.4
         }
       ],
-      "audioDurationSec": 4.63
+      "audioDurationSec": 6.99
     },
     {
-      "id": "v2_02_hayama_ai",
-      "type": "ai_broll",
-      "chapter": "东亚变局",
-      "tag": "国际 · 叶山行宫",
-      "headline": "首相率全体阁员急赴叶山",
-      "narration": "十二月十三日下午一时二十分，日本首相若槻礼次郎率全体内阁大臣急赴叶山行宫。",
-      "ttsStyle": "brisk, crisp Chinese news narrator, energetic and tight rhythm",
-      "audio": "assets/1926-12-14/audio/v2_02_hayama_ai.wav",
-      "durationSec": 5.34,
-      "veoVideo": "assets/1926-12-14/veo/veo_02_hayama.mp4",
-      "stillImage": "assets/1926-12-14/stills/still_02_hayama.jpg",
-      "kenBurns": {
-        "fromScale": 1.05,
-        "toScale": 1.18,
-        "fromX": -14,
-        "toX": 14
-      },
-      "sfxCues": [
-        {
-          "key": "whoosh",
-          "offsetSec": 0,
-          "volume": 0.45
-        }
-      ],
-      "audioDurationSec": 5.1
-    },
-    {
-      "id": "v2_03_hayama_paper",
+      "id": "v3_02_lottery_paper",
       "type": "paper_3d",
-      "chapter": "东亚变局",
-      "tag": "《大公报》第3版",
-      "headline": "大正天皇病势沉重",
-      "dataCallout": "体温 38.4℃ · 脉搏 118次/分",
-      "narration": "大公报第三版披露：大正天皇体温升至三十八点四度，脉搏破百，皇太子裕仁与元老西园寺公望紧急会商。",
-      "ttsStyle": "brisk, factual Chinese short-video documentary narrator, sharp emphasis on numbers",
-      "audio": "assets/1926-12-14/audio/v2_03_hayama_paper.wav",
-      "durationSec": 6.34,
-      "fullPage": "assets/1926-12-14/papers/dagong_p3.jpg",
-      "clipImage": "assets/1926-12-14/papers/clip_01.jpg",
+      "chapter": "民生头条",
+      "tag": "《申报》第2版 · 奖券广告",
+      "headline": "江南乙券开签 · 头奖二万二奖三万",
+      "dataCallout": "头奖 20,000 元 · 够在上海买宅子",
+      "narration": "申报第二版白纸黑字：江南乙券十九日开奖，头奖两万元、二奖三万元，够在上海置一处宅子；南城游艺场彩票定价大洋一元，头奖金表一只、二奖金镯一对。",
+      "ttsStyle": "brisk, vivid Chinese documentary storyteller, crisp emphasis on numbers and prizes",
+      "audio": "assets/1926-12-14/audio/v3_02_lottery_paper.wav",
+      "durationSec": 14.28,
+      "fullPage": "assets/1926-12-14/papers/shenbao_p2.jpg",
+      "clipImage": "assets/1926-12-14/papers/clip_09.jpg",
       "box2d": [
-        40,
-        80,
-        195,
-        406
+        468,
+        142,
+        965,
+        267
       ],
       "sfxCues": [
         {
@@ -104,152 +77,23 @@
         },
         {
           "key": "pen",
-          "offsetSec": 0.9,
-          "volume": 0.5
-        }
-      ],
-      "audioDurationSec": 6.1
-    },
-    {
-      "id": "v2_04_war_map",
-      "type": "history_map",
-      "chapter": "关中战云",
-      "tag": "军事 · 津门与豫西",
-      "headline": "奉系入关赴津 · 函谷灵宝激战",
-      "narration": "国内战火同样紧绷。杨宇霆、莫德惠定于十五日入关赴津会晤张作霖；豫西前线，西北军攻出潼关，与镇嵩军在函谷关、灵宝激战相持。",
-      "ttsStyle": "brisk, tense Chinese military history short-video narrator, clear fast delivery",
-      "audio": "assets/1926-12-14/audio/v2_04_war_map.wav",
-      "durationSec": 8.93,
-      "mapConfig": {
-        "routes": [
-          {
-            "from": {
-              "name": "奉天",
-              "lon": 123.43,
-              "lat": 41.8
-            },
-            "to": {
-              "name": "天津",
-              "lon": 117.2,
-              "lat": 39.12
-            },
-            "label": "奉系(张作霖) 赴津",
-            "color": "#D4A359"
-          },
-          {
-            "from": {
-              "name": "潼关",
-              "lon": 110.25,
-              "lat": 34.54
-            },
-            "to": {
-              "name": "灵宝",
-              "lon": 110.89,
-              "lat": 34.52
-            },
-            "label": "西北军东出潼关",
-            "color": "#C84B31"
-          }
-        ],
-        "hotspots": [
-          {
-            "name": "奉天",
-            "lon": 123.43,
-            "lat": 41.8,
-            "faction": "奉系(张作霖)",
-            "color": "#D4A359",
-            "labelSide": "left"
-          },
-          {
-            "name": "天津",
-            "lon": 117.2,
-            "lat": 39.12,
-            "faction": "安国军总部",
-            "color": "#D4A359",
-            "labelSide": "right"
-          },
-          {
-            "name": "潼关·灵宝",
-            "lon": 110.65,
-            "lat": 34.53,
-            "faction": "西北军 vs 镇嵩军",
-            "color": "#C84B31",
-            "pulse": true,
-            "labelSide": "right"
-          },
-          {
-            "name": "南京",
-            "lon": 118.78,
-            "lat": 32.06,
-            "faction": "新直系(孙传芳)",
-            "color": "#4A7C9B",
-            "labelSide": "left"
-          }
-        ]
-      },
-      "sfxCues": [
-        {
-          "key": "whoosh",
-          "offsetSec": 0,
-          "volume": 0.5
-        },
-        {
-          "key": "morse",
           "offsetSec": 0.7,
-          "volume": 0.35
-        },
-        {
-          "key": "drum",
-          "offsetSec": 3.8,
           "volume": 0.5
         }
       ],
-      "audioDurationSec": 8.69
+      "audioDurationSec": 14.04
     },
     {
-      "id": "v2_05_war_paper",
-      "type": "paper_3d",
-      "chapter": "关中战云",
-      "tag": "《益世报》第2版",
-      "headline": "前线急电孙传芳、吴佩孚求援",
-      "dataCallout": "突遭重创 · 飞调援军",
-      "narration": "益世报第二版刊出急电：刘镇华复电孙传芳称突遭重创，柴云升则电告吴佩孚，陕州灵宝未失、急盼援兵。",
-      "ttsStyle": "brisk, crisp Chinese news narrator, tight pacing",
-      "audio": "assets/1926-12-14/audio/v2_05_war_paper.wav",
-      "durationSec": 7.2,
-      "fullPage": "assets/1926-12-14/papers/yishi_p2.jpg",
-      "clipImage": "assets/1926-12-14/papers/clip_03.jpg",
-      "box2d": [
-        700,
-        770,
-        950,
-        930
-      ],
-      "sfxCues": [
-        {
-          "key": "paper",
-          "offsetSec": 0,
-          "volume": 0.55
-        },
-        {
-          "key": "pen",
-          "offsetSec": 0.8,
-          "volume": 0.5
-        }
-      ],
-      "audioDurationSec": 6.96
-    },
-    {
-      "id": "v2_06_bank_ai",
+      "id": "v3_03_bank_ai",
       "type": "ai_broll",
-      "chapter": "沪上金融",
-      "tag": "金融 · 上海江西路",
+      "chapter": "沪上钱袋",
+      "tag": "金融民生 · 上海江西路",
       "headline": "道胜银行钞票限期兑现",
-      "narration": "再看上海江西路。道胜银行清理处公告：该行钞票限期十足兑现，明年一月三十一日过期作废。",
-      "ttsStyle": "brisk, punchy Chinese documentary narrator, clear emphasis on deadline",
-      "audio": "assets/1926-12-14/audio/v2_06_bank_ai.wav",
-      "durationSec": 7.56,
-      "veoVideo": "assets/1926-12-14/veo/veo_03_shanghai_bank.mp4",
+      "narration": "比起赌运气，当天上海市民最揪心的是手里钞票：华俄道胜银行清理处公告，该行钞票限期十足兑现，明年一月三十一日过期作废。",
+      "ttsStyle": "brisk, punchy Chinese short-video narrator, urgent emphasis on deadline",
+      "audio": "assets/1926-12-14/audio/v3_03_bank_ai.wav",
+      "durationSec": 8.5,
+      "veoVideo": "assets/1926-12-14/veo/veo_02_shanghai_bank.mp4",
       "stillImage": "assets/1926-12-14/stills/still_03_shanghai_bank.jpg",
       "kenBurns": {
         "fromScale": 1.14,
@@ -264,19 +108,19 @@
           "volume": 0.45
         }
       ],
-      "audioDurationSec": 7.32
+      "audioDurationSec": 8.26
     },
     {
-      "id": "v2_07_bank_paper",
+      "id": "v3_04_bank_paper",
       "type": "paper_3d",
-      "chapter": "沪上金融",
-      "tag": "《申报》第3版",
-      "headline": "道胜兑现 · 金城推特种储蓄",
+      "chapter": "沪上钱袋",
+      "tag": "《申报》第3版 · 金融实证",
+      "headline": "道胜限期清理 · 金城推特种储蓄",
       "dataCallout": "12.13 — 1.31 过期作废",
-      "narration": "同一版申报上，金城银行顺势推出分期、定期、长期三种高息特种储蓄，帮市民代筹教育、婚嫁与事业经费。",
-      "ttsStyle": "brisk, engaging Chinese short-video narrator",
-      "audio": "assets/1926-12-14/audio/v2_07_bank_paper.wav",
-      "durationSec": 7.09,
+      "narration": "同一版申报上，上海金城银行顺势推出分期、定期、长期三种高息特种储蓄，帮普通家庭代筹教育、婚嫁和事业经费。",
+      "ttsStyle": "brisk, clear Chinese documentary narrator",
+      "audio": "assets/1926-12-14/audio/v3_04_bank_paper.wav",
+      "durationSec": 9.48,
       "fullPage": "assets/1926-12-14/papers/shenbao_p3.jpg",
       "clipImage": "assets/1926-12-14/papers/clip_05.jpg",
       "box2d": [
@@ -293,27 +137,27 @@
         },
         {
           "key": "pen",
-          "offsetSec": 0.85,
+          "offsetSec": 0.8,
           "volume": 0.5
         }
       ],
-      "audioDurationSec": 6.85
+      "audioDurationSec": 9.24
     },
     {
-      "id": "v2_08_street_ai",
+      "id": "v3_05_cinema_ai",
       "type": "ai_broll",
-      "chapter": "沪上市井",
-      "tag": "民生 · 上海南京路",
-      "headline": "多家奖券同版登报开签",
-      "narration": "申报第二版同样热闹，多家奖券同日预告开签：江南乙券十九日风雨不更，慈善救济会甲种债券头奖高达五万元。",
-      "ttsStyle": "brisk, lively Chinese short-video documentary narrator",
-      "audio": "assets/1926-12-14/audio/v2_08_street_ai.wav",
-      "durationSec": 8.05,
-      "veoVideo": "assets/1926-12-14/veo/veo_04_shanghai_street.mp4",
-      "stillImage": "assets/1926-12-14/stills/still_04_shanghai_street.jpg",
+      "chapter": "冬夜消遣",
+      "tag": "市井娱乐 · 明是电影院",
+      "headline": "晚七点与九点半 · 《祖母之爱》",
+      "narration": "不想赌运气也不想算账的，晚上可以去明是电影院：开明放映《祖母之爱》，陆克先生主演，七点和九点半两场，买票坐进去就是两小时稳稳的悲欢。",
+      "ttsStyle": "warm, vivid, brisk Chinese storytelling narrator",
+      "audio": "assets/1926-12-14/audio/v3_05_cinema_ai.wav",
+      "durationSec": 10.97,
+      "veoVideo": "assets/1926-12-14/veo/veo_03_cinema.mp4",
+      "stillImage": "assets/1926-12-14/stills/still_v3_03_cinema.jpg",
       "kenBurns": {
         "fromScale": 1.03,
-        "toScale": 1.15,
+        "toScale": 1.14,
         "fromX": -12,
         "toX": 12
       },
@@ -324,19 +168,84 @@
           "volume": 0.4
         }
       ],
-      "audioDurationSec": 7.81
+      "audioDurationSec": 10.73
     },
     {
-      "id": "v2_09_outro",
+      "id": "v3_06_hayama_ai",
+      "type": "ai_broll",
+      "chapter": "重磅时局",
+      "tag": "国际要闻 · 日本叶山",
+      "headline": "同一天：日皇病危 阁员急赴行宫",
+      "narration": "而在市井灯火背后，当天还有一条震动东亚的重大消息：日本首相若槻礼次郎率全体内阁大臣乘车急赴叶山行宫。",
+      "ttsStyle": "serious, crisp, brisk Chinese news documentary narrator, dramatic shift in tone",
+      "audio": "assets/1926-12-14/audio/v3_06_hayama_ai.wav",
+      "durationSec": 8.54,
+      "veoVideo": "assets/1926-12-14/veo/veo_04_hayama.mp4",
+      "stillImage": "assets/1926-12-14/stills/still_02_hayama.jpg",
+      "kenBurns": {
+        "fromScale": 1.04,
+        "toScale": 1.16,
+        "fromX": -12,
+        "toX": 14
+      },
+      "sfxCues": [
+        {
+          "key": "drum",
+          "offsetSec": 0,
+          "volume": 0.55
+        },
+        {
+          "key": "morse",
+          "offsetSec": 0.6,
+          "volume": 0.3
+        }
+      ],
+      "audioDurationSec": 8.3
+    },
+    {
+      "id": "v3_07_hayama_paper",
+      "type": "paper_3d",
+      "chapter": "重磅时局",
+      "tag": "《大公报》第3版 · 急电实证",
+      "headline": "大正天皇体温 38.4℃ 脉搏破百",
+      "dataCallout": "皇太子裕仁省视 · 东亚政局过渡",
+      "narration": "大公报第三版记载，大正天皇体温升至三十八点四度、脉搏超过一百一十次，皇太子裕仁与元老西园寺公望紧急会商，东亚政局进入关键过渡期。",
+      "ttsStyle": "calm, crisp, brisk Chinese documentary narrator",
+      "audio": "assets/1926-12-14/audio/v3_07_hayama_paper.wav",
+      "durationSec": 11.83,
+      "fullPage": "assets/1926-12-14/papers/dagong_p3.jpg",
+      "clipImage": "assets/1926-12-14/papers/clip_01.jpg",
+      "box2d": [
+        40,
+        80,
+        195,
+        406
+      ],
+      "sfxCues": [
+        {
+          "key": "paper",
+          "offsetSec": 0,
+          "volume": 0.55
+        },
+        {
+          "key": "pen",
+          "offsetSec": 0.75,
+          "volume": 0.45
+        }
+      ],
+      "audioDurationSec": 11.59
+    },
+    {
+      "id": "v3_08_outro",
       "type": "paper_outro",
       "chapter": "百年前的今天",
-      "tag": "《申报》第2版 · 史料实证",
+      "tag": "1926年12月14日 · 互动",
       "headline": "百年前的今天",
       "subline": "1926 · 12 · 14  民国十五年",
-      "narration": "一纸旧报，定格一九二六年十二月十四日。明天同一时间，继续翻开百年旧闻。",
-      "ttsStyle": "crisp, warm, resonant Chinese documentary closing voice, brisk cadence",
-      "audio": "assets/1926-12-14/audio/v2_09_outro.wav",
-      "durationSec": 7.97,
+      "narration": "如果是你身处一九二六年的这个冬夜：掏一块大洋去抽金表，还是买票去看《祖母之爱》？评论区聊聊。",
+      "ttsStyle": "warm, engaging, brisk Chinese short-video closing question",
+      "audio": "assets/1926-12-14/audio/v3_08_outro.wav",
+      "durationSec": 7.7,
       "fullPage": "assets/1926-12-14/papers/shenbao_p2.jpg",
       "clipImage": "assets/1926-12-14/papers/clip_09.jpg",
       "box2d": [
@@ -349,15 +258,15 @@
         {
           "key": "paper",
           "offsetSec": 0,
-          "volume": 0.5
+          "volume": 0.45
         },
         {
           "key": "drum",
-          "offsetSec": 3.4,
-          "volume": 0.45
+          "offsetSec": 4.2,
+          "volume": 0.4
         }
       ],
-      "audioDurationSec": 6.87
+      "audioDurationSec": 6.6
     }
   ]
 }

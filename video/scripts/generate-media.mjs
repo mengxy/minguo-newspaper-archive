@@ -135,8 +135,8 @@ async function generateBGM() {
 
 const STILL_PROMPTS = [
   {
-    file: 'still_01_intro.jpg',
-    prompt: 'Vertical 9:16 cinematic 35mm film still, dimly lit 1926 Republican China newspaper printing workshop at freezing winter dawn. Heavy iron rotary printing press rollers with blank cream newsprint rolls, warm amber tungsten hanging lamp casting dramatic beams through drifting dust and cold window mist. Archival BBC documentary cinematography, muted warm sepia and deep slate shadows, shallow depth of field. Strictly NO text, NO Chinese characters, NO letters anywhere.',
+    file: 'still_v3_01_lottery.jpg',
+    prompt: 'Vertical 9:16 cinematic 35mm film still, 1926 Republican China winter night street scene outside a small bustling lottery ticket booth lit by a warm amber bare tungsten bulb. A shop clerk in a padded cotton changshan gown handing a paper ticket across a worn wooden counter to a young citizen holding a single silver coin, a glowing glass display case showing a vintage gold wristwatch and gold bangles, breath fog in cold air, wet cobblestones reflecting warm lantern glow. Authentic BBC historical documentary 35mm cinematography, rich warm amber and deep slate indigo palette, natural grain. Strictly NO text, NO Chinese characters, NO numbers, NO signage.',
   },
   {
     file: 'still_02_hayama.jpg',
@@ -147,8 +147,8 @@ const STILL_PROMPTS = [
     prompt: 'Vertical 9:16 cinematic 35mm film still, cold overcast December morning in 1926 Shanghai, Jiangxi Road outside a grand neoclassical granite European bank building with tall stone columns. Ordinary citizens in authentic 1920s wool overcoats, padded cotton changshan gowns, and felt fedora hats standing quietly in a long anxious queue along wet stone steps, dry winter leaves on cobblestones. Authentic historical documentary photography, natural muted winter tones, 35mm grain. Strictly NO readable text or signage.',
   },
   {
-    file: 'still_04_shanghai_street.jpg',
-    prompt: 'Vertical 9:16 cinematic 35mm film still, twilight in December 1926 Shanghai old street. A vintage wooden tram gliding on steel rails through light winter mist, warm golden amber glow spilling from traditional shopfronts and streetlamps onto wet cobblestones, silhouettes of pedestrians in long coats and rickshaws. Poetic historical documentary cinematography, warm amber and deep indigo twilight contrast, 35mm film grain. Strictly NO readable text or modern vehicles.',
+    file: 'still_v3_03_cinema.jpg',
+    prompt: 'Vertical 9:16 cinematic 35mm film still, December 1926 Shanghai winter evening outside a classic Art Deco neighborhood cinema entrance. Warm golden tungsten marquee bulbs glowing in winter mist, a modest crowd in 1920s wool coats, scarves, felt hats and qipao queueing calmly at a brass ticket booth, a hand-pulled rickshaw waiting by wet cobblestones, bare plane trees, poetic nostalgic amber and deep indigo twilight. Authentic 35mm film grain. Strictly NO readable text, NO letters, NO modern cars.',
   },
 ];
 
