@@ -26,6 +26,7 @@
     "install:browsers": "npx playwright install chromium"
   },
   "dependencies": {
+    "@google/genai": "^3.9.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "dotenv": "^16.4.7",
     "playwright": "^1.50.0",

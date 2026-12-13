@@ -11,6 +11,7 @@ import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { GoogleGenAI } from '@google/genai';
 import { launchHeadlessBrowser } from './browser-launch.js';
 import { ensureEnhancedScan } from './image-enhance.js';
 import {
@@ -408,10 +409,77 @@ function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, bo
 </html>`;
 }
 
+async function generateNanoBananaSceneBg(date, prompt, outputDir) {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+  if (!apiKey || /^your_.*_here$/i.test(apiKey) || !prompt) return null;
+
+  const model = (process.env.NANO_BANANA_MODEL || 'gemini-nano-banana-3').trim();
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { apiVersion: 'v1beta', timeout: 180_000 },
+  });
+
+  logger.info(`正在调用 ${model} 生成小红书 3:4 民生场景底图...`);
+  const resp = await ai.interactions.create({
+    model,
+    input: prompt,
+    response_modalities: ['image'],
+    generation_config: { thinking_level: 'medium' },
+    response_format: {
+      type: 'image',
+      aspect_ratio: '3:4',
+      image_size: '1K',
+    },
+  });
+
+  let b64 = resp?.output_image?.data || '';
+  let mime = resp?.output_image?.mime_type || 'image/jpeg';
+
+  if (!b64 && Array.isArray(resp?.steps)) {
+    for (const step of resp.steps) {
+      for (const item of step?.content || []) {
+        if (item?.type === 'image' && item?.data) {
+          b64 = item.data;
+          mime = item.mime_type || mime;
+          break;
+        }
+      }
+      if (b64) break;
+    }
+  }
+  if (!b64 && Array.isArray(resp?.outputs)) {
+    for (const out of resp.outputs) {
+      if (out?.type === 'image' && out?.data) {
+        b64 = out.data;
+        mime = out.mime_type || mime;
+        break;
+      }
+    }
+  }
+
+  if (!b64) {
+    throw new Error(`${model} 未返回图片数据`);
+  }
+
+  const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+  const destPath = path.join(outputDir, `${date}_小红书民生封面_底图.${ext}`);
+  await ensureDir(outputDir);
+  await fs.writeFile(destPath, Buffer.from(b64, 'base64'));
+  logger.success(`Nano Banana 场景底图已保存：${destPath}`);
+  return destPath;
+}
+
 async function renderLivelihoodVisuals(date, minguoDate, postData, items) {
   const outputDir = getOutputDir();
   const dateBadge = `${date.replace(/-/g, '.')} · ${minguoDate || '民国时期'}`;
-  const bgPath = await findExistingSceneBg(outputDir, date);
+  let bgPath = await findExistingSceneBg(outputDir, date);
+  if (!bgPath && postData?.cover_scene_prompt) {
+    try {
+      bgPath = await generateNanoBananaSceneBg(date, postData.cover_scene_prompt, outputDir);
+    } catch (err) {
+      logger.warn(`Nano Banana 场景底图生成失败，回退渐变版式封面：${err.message}`);
+    }
+  }
   let bgDataUrl = '';
   if (bgPath) {
     const ext = path.extname(bgPath).toLowerCase();
