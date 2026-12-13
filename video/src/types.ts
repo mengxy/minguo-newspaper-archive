@@ -11,6 +11,7 @@ export interface MapPoint {
   faction?: string;
   color?: string;
   pulse?: boolean;
+  labelSide?: 'left' | 'right';
 }
 
 export interface MapRoute {

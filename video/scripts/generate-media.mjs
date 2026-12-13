@@ -85,9 +85,18 @@ async function generateTTS(scene) {
     throw new Error(`No audio returned for ${scene.id}`);
   }
   const buf = Buffer.from(interaction.output_audio.data, 'base64');
-  fs.writeFileSync(outPath, buf);
+  const rawPath = outPath.replace(/\.wav$/, '.raw.wav');
+  fs.writeFileSync(rawPath, buf);
+  // Trim leading/trailing dead air & apply natural 1.18x brisk short-video pacing
+  execFileSync('ffmpeg', [
+    '-y', '-i', rawPath,
+    '-af', 'silenceremove=start_periods=1:start_duration=0.05:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_duration=0.05:start_threshold=-42dB,areverse,atempo=1.18',
+    '-ar', '48000', '-ac', '2',
+    outPath,
+  ], { stdio: 'ignore' });
+  fs.unlinkSync(rawPath);
   const dur = getAudioDuration(outPath);
-  console.log(`[tts] saved ${scene.id} (${dur.toFixed(2)}s, ${(buf.length / 1024).toFixed(0)}KB)`);
+  console.log(`[tts] saved ${scene.id} (${dur.toFixed(2)}s, brisk 1.18x trimmed)`);
   return dur;
 }
 
@@ -177,8 +186,8 @@ async function main() {
   // 1. TTS voiceovers (sequential for clean logging & rate safety)
   for (const scene of storyboard.scenes) {
     const audioDur = await generateTTS(scene);
-    // Add cinematic breathing room: intro/outro get extra tail, paper/map get 0.7s pad
-    const pad = scene.type === 'ai_intro' ? 1.0 : scene.type === 'paper_outro' ? 2.2 : 0.75;
+    // Tight Douyin/WeChat pacing: minimal dead air (0.22s between cuts, 0.9s tail on outro)
+    const pad = scene.type === 'paper_outro' ? 1.1 : 0.24;
     scene.audioDurationSec = Number(audioDur.toFixed(2));
     scene.durationSec = Number((audioDur + pad).toFixed(2));
   }

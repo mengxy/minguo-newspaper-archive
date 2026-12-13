@@ -77,8 +77,8 @@ export const BainianVertical: React.FC = () => {
             )}
             {scene.type === 'history_map' && <HistoryMapScene scene={scene} />}
 
-            {/* Primary Voiceover Audio (Gemini 3.8 Flash TTS) */}
-            <Sequence from={Math.round(fps * 0.15)}>
+            {/* Primary Voiceover Audio (crisp 0.05s entry for zero dead air) */}
+            <Sequence from={Math.round(fps * 0.05)}>
               <Audio src={staticFile(scene.audio)} volume={1.0} />
             </Sequence>
 

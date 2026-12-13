@@ -21,52 +21,47 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
 
   const isOutro = scene.type === 'paper_outro';
 
-  // Phase 1: 3D tilted full-page macro glide (0 -> 2.4s)
-  // Phase 2: Highlighter stroke on box_2d (1.8s -> 2.8s)
-  // Phase 3: High-res clip card rises & floats forward (2.4s -> end)
-  const tiltRotateX = interpolate(frame, [0, durationInFrames], [14, 4], {
+  // Fast, punchy 3D macro glide
+  const tiltRotateX = interpolate(frame, [0, durationInFrames], [12, 3], {
     extrapolateRight: 'clamp',
   });
-  const tiltRotateY = interpolate(frame, [0, durationInFrames], [-8, 5], {
+  const tiltRotateY = interpolate(frame, [0, durationInFrames], [-7, 4], {
     extrapolateRight: 'clamp',
   });
-  const bgScale = interpolate(frame, [0, durationInFrames], [1.14, 1.28], {
+  const bgScale = interpolate(frame, [0, durationInFrames], [1.14, 1.26], {
     extrapolateRight: 'clamp',
   });
 
-  // Focus toward box_2d center if provided ([ymin, xmin, ymax, xmax] in 0..1000)
   const [ymin, xmin, ymax, xmax] = scene.box2d || [150, 200, 650, 800];
-  const centerX = (xmin + xmax) / 20; // 0..100%
-  const centerY = (ymin + ymax) / 20; // 0..100%
-  const panX = interpolate(frame, [0, Math.min(75, durationInFrames)], [0, (50 - centerX) * 3.2], {
+  const centerX = (xmin + xmax) / 20;
+  const centerY = (ymin + ymax) / 20;
+  const panX = interpolate(frame, [0, Math.min(35, durationInFrames)], [0, (46 - centerX) * 2.8], {
     extrapolateRight: 'clamp',
   });
-  const panY = interpolate(frame, [0, Math.min(75, durationInFrames)], [0, (46 - centerY) * 3.8], {
+  const panY = interpolate(frame, [0, Math.min(35, durationInFrames)], [0, (44 - centerY) * 3.2], {
     extrapolateRight: 'clamp',
   });
 
-  // Highlighter wipe animation
-  const hlProgress = interpolate(frame, [Math.round(fps * 1.1), Math.round(fps * 2.1)], [0, 1], {
+  // Fast highlighter wipe (0.25s -> 0.85s) & immediate clip pop-out (0.65s)
+  const hlProgress = interpolate(frame, [Math.round(fps * 0.25), Math.round(fps * 0.85)], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
 
-  // Clip pop-out spring
   const clipEnter = spring({
-    frame: Math.max(0, frame - Math.round(fps * 1.7)),
+    frame: Math.max(0, frame - Math.round(fps * 0.65)),
     fps,
-    config: { damping: 20, stiffness: 95 },
+    config: { damping: 18, stiffness: 150 },
   });
 
-  // Outro fade-to-dark-seal near the end
   const outroSealOpacity = isOutro
-    ? interpolate(frame, [durationInFrames - Math.round(fps * 3.0), durationInFrames - Math.round(fps * 1.8)], [0, 1], {
+    ? interpolate(frame, [durationInFrames - Math.round(fps * 2.0), durationInFrames - Math.round(fps * 1.2)], [0, 1], {
         extrapolateLeft: 'clamp',
         extrapolateRight: 'clamp',
       })
     : 0;
 
-  const sceneOpacity = interpolate(frame, [0, 8], [0, 1], {
+  const sceneOpacity = interpolate(frame, [0, 4], [0.25, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
@@ -85,26 +80,22 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
         <div
           style={{
             position: 'relative',
-            width: 980,
-            height: 1420,
+            width: 960,
+            height: 1400,
             transform: `translate(${panX}px, ${panY}px) scale(${bgScale}) rotateX(${tiltRotateX}deg) rotateY(${tiltRotateY}deg)`,
             transformStyle: 'preserve-3d',
             boxShadow: '0 40px 90px rgba(0,0,0,0.85)',
-            filter: `sepia(0.28) contrast(1.08) brightness(${interpolate(clipEnter, [0, 1], [0.76, 0.34])})`,
+            filter: `sepia(0.28) contrast(1.08) brightness(${interpolate(clipEnter, [0, 1], [0.74, 0.34])})`,
           }}
         >
           {scene.fullPage && (
             <Img
               src={staticFile(scene.fullPage)}
-              style={{
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-              }}
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />
           )}
 
-          {/* Real-time warm amber highlighter + crimson editorial box on box_2d */}
+          {/* Highlighter + Crimson Box */}
           <div
             style={{
               position: 'absolute',
@@ -122,41 +113,35 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
               style={{
                 width: `${hlProgress * 100}%`,
                 height: '100%',
-                backgroundColor: 'rgba(245, 200, 92, 0.32)',
+                backgroundColor: 'rgba(245, 200, 92, 0.35)',
               }}
             />
           </div>
         </div>
       </AbsoluteFill>
 
-      {/* Top Editorial Source Header */}
+      {/* Safe-Zone Header: top 330px, left 48px, right 176px */}
       <div
         style={{
           position: 'absolute',
-          top: 185,
-          left: 56,
-          right: 56,
+          top: 330,
+          left: 48,
+          right: 176,
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
+          gap: 8,
         }}
       >
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 12,
-          }}
-        >
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
           <span
             style={{
               backgroundColor: '#A92C22',
               color: '#FAF3E3',
               fontFamily: '"Songti SC", "Noto Serif SC", serif',
-              fontSize: 24,
+              fontSize: 22,
               fontWeight: 700,
               letterSpacing: 3,
-              padding: '6px 16px',
+              padding: '5px 14px',
               borderRadius: 3,
             }}
           >
@@ -165,9 +150,9 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
           <span
             style={{
               fontFamily: '"Songti SC", "Noto Serif SC", serif',
-              fontSize: 28,
+              fontSize: 25,
               color: '#E0B973',
-              letterSpacing: 3,
+              letterSpacing: 2,
               textShadow: '0 2px 10px rgba(0,0,0,0.9)',
             }}
           >
@@ -177,10 +162,11 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
         <div
           style={{
             fontFamily: '"Songti SC", "Noto Serif SC", serif',
-            fontSize: 46,
+            fontSize: 42,
             color: '#FAF3E3',
             fontWeight: 700,
-            letterSpacing: 2,
+            letterSpacing: 1.5,
+            lineHeight: 1.25,
             textShadow: '0 4px 18px rgba(0,0,0,0.9)',
           }}
         >
@@ -188,39 +174,39 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
         </div>
       </div>
 
-      {/* Floating High-Resolution Archival Clip Card */}
+      {/* Safe-Zone Floating Clip Card: top 480px, bottom 640px (above SubtitleBar!), left 48px, right 176px */}
       {scene.clipImage && (
         <div
           style={{
             position: 'absolute',
-            top: 350,
-            left: 56,
-            right: 56,
-            bottom: 430,
+            top: 485,
+            left: 48,
+            right: 176,
+            bottom: 635,
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
             alignItems: 'center',
-            gap: 20,
-            opacity: clipEnter * (1 - outroSealOpacity * 0.85),
-            transform: `translateY(${interpolate(clipEnter, [0, 1], [60, 0])}px) scale(${interpolate(
+            gap: 16,
+            opacity: clipEnter * (1 - outroSealOpacity * 0.9),
+            transform: `translateY(${interpolate(clipEnter, [0, 1], [44, 0])}px) scale(${interpolate(
               clipEnter,
               [0, 1],
-              [0.9, 1]
+              [0.92, 1]
             )})`,
           }}
         >
           <div
             style={{
               position: 'relative',
-              maxWidth: '94%',
+              maxWidth: '100%',
               maxHeight: '86%',
-              padding: 18,
+              padding: 14,
               backgroundColor: '#EBDDC2',
-              border: '2px solid rgba(196, 154, 92, 0.85)',
+              border: '2px solid rgba(196, 154, 92, 0.88)',
               borderRadius: 6,
               boxShadow:
-                '0 30px 75px rgba(0,0,0,0.85), inset 0 0 28px rgba(120, 86, 42, 0.25)',
+                '0 24px 60px rgba(0,0,0,0.85), inset 0 0 24px rgba(120, 86, 42, 0.25)',
               display: 'flex',
               justifyContent: 'center',
               alignItems: 'center',
@@ -231,10 +217,10 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
               src={staticFile(scene.clipImage)}
               style={{
                 maxWidth: '100%',
-                maxHeight: 820,
+                maxHeight: 620,
                 objectFit: 'contain',
                 filter: 'contrast(1.12) sepia(0.14)',
-                transform: `scale(${interpolate(frame, [Math.round(fps * 1.7), durationInFrames], [1.0, 1.05], {
+                transform: `scale(${interpolate(frame, [Math.round(fps * 0.65), durationInFrames], [1.0, 1.06], {
                   extrapolateLeft: 'clamp',
                   extrapolateRight: 'clamp',
                 })})`,
@@ -245,9 +231,9 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
           {scene.dataCallout && (
             <div
               style={{
-                background: 'rgba(169, 44, 34, 0.9)',
+                background: 'rgba(169, 44, 34, 0.94)',
                 border: '1px solid #E5B97A',
-                padding: '10px 28px',
+                padding: '8px 22px',
                 borderRadius: 4,
                 boxShadow: '0 8px 24px rgba(0,0,0,0.65)',
               }}
@@ -255,10 +241,10 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
               <span
                 style={{
                   fontFamily: '"PingFang SC", "Songti SC", sans-serif',
-                  fontSize: 28,
+                  fontSize: 26,
                   color: '#FFF7E8',
-                  letterSpacing: 3,
-                  fontWeight: 600,
+                  letterSpacing: 2,
+                  fontWeight: 700,
                 }}
               >
                 {scene.dataCallout}
@@ -268,31 +254,32 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
         </div>
       )}
 
-      {/* Outro Archival Closing Seal Overlay */}
+      {/* Outro Closing Seal centered in safe zone */}
       {isOutro && outroSealOpacity > 0.01 && (
         <AbsoluteFill
           style={{
-            backgroundColor: `rgba(10, 8, 6, ${outroSealOpacity * 0.9})`,
-            justifyContent: 'center',
-            alignItems: 'center',
+            backgroundColor: `rgba(10, 8, 6, ${outroSealOpacity * 0.92})`,
             opacity: outroSealOpacity,
           }}
         >
           <div
             style={{
+              position: 'absolute',
+              top: 470,
+              left: 48,
+              right: 176,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              gap: 24,
-              marginTop: -60,
+              gap: 22,
             }}
           >
             <div
               style={{
-                width: 96,
-                height: 96,
+                width: 92,
+                height: 92,
                 border: '3px solid #C84B31',
-                backgroundColor: 'rgba(169, 44, 34, 0.92)',
+                backgroundColor: 'rgba(169, 44, 34, 0.94)',
                 display: 'flex',
                 justifyContent: 'center',
                 alignItems: 'center',
@@ -303,7 +290,7 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
               <span
                 style={{
                   fontFamily: '"Songti SC", "Noto Serif SC", serif',
-                  fontSize: 40,
+                  fontSize: 38,
                   color: '#FAF3E3',
                   fontWeight: 700,
                   lineHeight: 1.05,
@@ -318,8 +305,8 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
             <div
               style={{
                 fontFamily: '"Songti SC", "Noto Serif SC", serif',
-                fontSize: 56,
-                letterSpacing: 12,
+                fontSize: 52,
+                letterSpacing: 10,
                 color: '#FAF3E3',
                 fontWeight: 700,
               }}
@@ -328,7 +315,7 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
             </div>
             <div
               style={{
-                width: 120,
+                width: 110,
                 height: 2,
                 background: 'linear-gradient(90deg, transparent, #E0B973, transparent)',
               }}
@@ -336,8 +323,8 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
             <div
               style={{
                 fontFamily: '"Songti SC", "Georgia", serif',
-                fontSize: 32,
-                letterSpacing: 6,
+                fontSize: 30,
+                letterSpacing: 5,
                 color: '#E0B973',
               }}
             >
@@ -349,7 +336,7 @@ export const Paper3DScene: React.FC<Paper3DSceneProps> = ({ scene }) => {
 
       <SubtitleBar
         text={scene.narration}
-        audioDurationSec={scene.audioDurationSec || scene.durationSec - 0.6}
+        audioDurationSec={scene.audioDurationSec || scene.durationSec - 0.15}
       />
     </AbsoluteFill>
   );

@@ -4,13 +4,13 @@ import { interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
 interface SubtitleBarProps {
   text: string;
   audioDurationSec: number;
-  tag?: string;
 }
 
 /**
- * Split Chinese narration into natural phrase chunks synced proportionally across audio duration.
+ * Split Chinese narration into crisp, short-video punchy chunks (8-14 chars max)
+ * so viewers scan each beat effortlessly in 1.2-2.2s.
  */
-function splitPhrases(text: string): string[] {
+function splitShortPhrases(text: string): string[] {
   const raw = text
     .split(/([，。；：、！？])/)
     .reduce<string[]>((acc, cur) => {
@@ -23,35 +23,40 @@ function splitPhrases(text: string): string[] {
       return acc;
     }, []);
 
-  // Merge very short fragments (< 7 chars) with neighbor so subtitles feel steady
-  const merged: string[] = [];
+  const chunks: string[] = [];
   for (const part of raw) {
     const clean = part.trim();
     if (!clean) continue;
-    if (merged.length > 0 && (merged[merged.length - 1].length < 8 || clean.length < 7) && merged[merged.length - 1].length + clean.length <= 22) {
-      merged[merged.length - 1] += clean;
+    if (clean.length > 15) {
+      const mid = Math.ceil(clean.length / 2);
+      chunks.push(clean.slice(0, mid));
+      chunks.push(clean.slice(mid));
+    } else if (
+      chunks.length > 0 &&
+      (chunks[chunks.length - 1].length < 5 || clean.length < 5) &&
+      chunks[chunks.length - 1].length + clean.length <= 14
+    ) {
+      chunks[chunks.length - 1] += clean;
     } else {
-      merged.push(clean);
+      chunks.push(clean);
     }
   }
-  return merged.length > 0 ? merged : [text];
+  return chunks.length > 0 ? chunks : [text];
 }
 
 export const SubtitleBar: React.FC<SubtitleBarProps> = ({
   text,
   audioDurationSec,
-  tag,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const t = frame / fps;
 
-  const phrases = splitPhrases(text);
+  const phrases = splitShortPhrases(text);
   const totalChars = phrases.reduce((s, p) => s + p.length, 0) || 1;
 
-  // Map current time to active phrase
-  let cursor = 0.08;
-  const usableDur = Math.max(1.2, audioDurationSec - 0.12);
+  let cursor = 0.04;
+  const usableDur = Math.max(0.9, audioDurationSec - 0.06);
   let activePhrase = phrases[phrases.length - 1];
   let phraseProgress = 1;
 
@@ -59,76 +64,62 @@ export const SubtitleBar: React.FC<SubtitleBarProps> = ({
     const segDur = (phrases[i].length / totalChars) * usableDur;
     if (t <= cursor + segDur || i === phrases.length - 1) {
       activePhrase = phrases[i];
-      phraseProgress = Math.max(0, Math.min(1, (t - cursor) / Math.max(0.25, segDur)));
+      phraseProgress = Math.max(0, Math.min(1, (t - cursor) / Math.max(0.2, segDur)));
       break;
     }
     cursor += segDur;
   }
 
-  const fadeIn = interpolate(phraseProgress, [0, 0.14], [0, 1], {
+  const fadeIn = interpolate(phraseProgress, [0, 0.12], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const translateY = interpolate(phraseProgress, [0, 0.16], [10, 0], {
+  const scale = interpolate(phraseProgress, [0, 0.14], [0.96, 1.0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
 
-  // Strip trailing punctuation for cleaner documentary subtitle aesthetic
   const display = activePhrase.replace(/[，。；：、]+$/, '');
 
+  /**
+   * Positioned at bottom: 470px (y ≈ 1320-1450px), left: 48px, right: 176px
+   * 100% clear of Douyin / WeChat Channels / Xiaohongshu bottom captions & right action buttons.
+   */
   return (
     <div
       style={{
         position: 'absolute',
-        left: 56,
-        right: 56,
-        bottom: 185,
+        left: 48,
+        right: 176,
+        bottom: 470,
         display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 16,
+        justifyContent: 'center',
         pointerEvents: 'none',
       }}
     >
-      {tag && (
-        <div
-          style={{
-            fontFamily: '"PingFang SC", "Noto Sans SC", sans-serif',
-            fontSize: 24,
-            letterSpacing: 3,
-            color: '#E0B973',
-            textTransform: 'uppercase',
-            textShadow: '0 2px 10px rgba(0,0,0,0.9)',
-          }}
-        >
-          {tag}
-        </div>
-      )}
       <div
         style={{
           opacity: fadeIn,
-          transform: `translateY(${translateY}px)`,
-          background: 'rgba(10, 8, 6, 0.72)',
-          borderTop: '1px solid rgba(224, 185, 115, 0.35)',
-          borderBottom: '1px solid rgba(224, 185, 115, 0.2)',
-          padding: '18px 30px',
+          transform: `scale(${scale})`,
+          background: 'rgba(10, 8, 6, 0.8)',
+          borderLeft: '4px solid #E0B973',
+          borderRight: '4px solid #E0B973',
+          padding: '14px 26px',
           borderRadius: 8,
-          maxWidth: '94%',
-          boxShadow: '0 10px 32px rgba(0,0,0,0.55)',
-          backdropFilter: 'blur(8px)',
+          maxWidth: '100%',
+          boxShadow: '0 10px 28px rgba(0,0,0,0.68)',
         }}
       >
         <div
           style={{
-            fontFamily: '"Songti SC", "Noto Serif SC", "PingFang SC", serif',
-            fontSize: 40,
-            lineHeight: 1.42,
-            letterSpacing: 2,
-            color: '#F6EFE0',
+            fontFamily: '"PingFang SC", "Noto Sans SC", "Songti SC", sans-serif',
+            fontSize: 44,
+            lineHeight: 1.32,
+            letterSpacing: 1.5,
+            color: '#FFF8EB',
             textAlign: 'center',
-            fontWeight: 600,
-            textShadow: '0 2px 6px rgba(0,0,0,0.85)',
+            fontWeight: 700,
+            textShadow: '0 2px 8px rgba(0,0,0,0.95)',
           }}
         >
           {display}

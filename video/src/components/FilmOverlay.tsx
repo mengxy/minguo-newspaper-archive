@@ -3,10 +3,17 @@ import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
 
 interface FilmOverlayProps {
   chapter: string;
-  progress: number; // 0..1 overall video progress
+  progress: number;
   dateLabel: string;
 }
 
+/**
+ * Global archival film grain + vignette + Douyin/WeChat/XHS safe-zone top HUD.
+ * Safe zone rules (1080x1920):
+ * - Top: >= 245px (clears status bar + top nav tabs)
+ * - Right: >= 175px (clears avatar/like/comment/share buttons)
+ * - Bottom: >= 460px (clears caption, hashtags, comment input, progress bar)
+ */
 export const FilmOverlay: React.FC<FilmOverlayProps> = ({
   chapter,
   progress,
@@ -15,7 +22,6 @@ export const FilmOverlay: React.FC<FilmOverlayProps> = ({
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
 
-  // Subtle animated 35mm film grain shift
   const grainSeed = (frame * 17) % 100;
   const grainX = ((frame * 37) % 90) - 45;
   const grainY = ((frame * 53) % 90) - 45;
@@ -26,18 +32,18 @@ export const FilmOverlay: React.FC<FilmOverlayProps> = ({
       <AbsoluteFill
         style={{
           background:
-            'radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 46%, rgba(8,6,4,0.48) 82%, rgba(5,4,3,0.82) 100%)',
+            'radial-gradient(ellipse at 45% 44%, rgba(0,0,0,0) 44%, rgba(8,6,4,0.48) 80%, rgba(5,4,3,0.84) 100%)',
         }}
       />
 
-      {/* Subtle 35mm film grain SVG overlay */}
+      {/* Subtle 35mm film grain */}
       <svg
         width={width}
         height={height}
         style={{
           position: 'absolute',
           inset: 0,
-          opacity: 0.065,
+          opacity: 0.06,
           mixBlendMode: 'overlay',
           transform: `translate(${grainX}px, ${grainY}px) scale(1.12)`,
         }}
@@ -55,16 +61,16 @@ export const FilmOverlay: React.FC<FilmOverlayProps> = ({
         <rect width="100%" height="100%" filter={`url(#grain-${grainSeed})`} />
       </svg>
 
-      {/* Top safe-area documentary HUD (no URLs or QR codes) */}
+      {/* Safe-Zone Top HUD: top 245px, left 48px, right 176px */}
       <div
         style={{
           position: 'absolute',
-          top: 64,
-          left: 56,
-          right: 56,
+          top: 245,
+          left: 48,
+          right: 176,
           display: 'flex',
           flexDirection: 'column',
-          gap: 14,
+          gap: 10,
         }}
       >
         <div
@@ -78,12 +84,11 @@ export const FilmOverlay: React.FC<FilmOverlayProps> = ({
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 12,
-              background: 'rgba(16, 13, 10, 0.62)',
-              border: '1px solid rgba(214, 180, 120, 0.35)',
-              padding: '8px 18px',
+              gap: 10,
+              background: 'rgba(16, 13, 10, 0.72)',
+              border: '1px solid rgba(214, 180, 120, 0.38)',
+              padding: '6px 16px',
               borderRadius: 4,
-              backdropFilter: 'blur(6px)',
             }}
           >
             <div
@@ -98,10 +103,10 @@ export const FilmOverlay: React.FC<FilmOverlayProps> = ({
             <span
               style={{
                 fontFamily: '"Songti SC", "Noto Serif SC", serif',
-                fontSize: 26,
-                letterSpacing: 4,
+                fontSize: 24,
+                letterSpacing: 3,
                 color: '#EFE5D1',
-                fontWeight: 600,
+                fontWeight: 700,
               }}
             >
               {chapter}
@@ -111,12 +116,12 @@ export const FilmOverlay: React.FC<FilmOverlayProps> = ({
           <div
             style={{
               fontFamily: '"Songti SC", "Georgia", serif',
-              fontSize: 24,
-              letterSpacing: 3,
-              color: 'rgba(239, 229, 209, 0.88)',
-              background: 'rgba(16, 13, 10, 0.52)',
-              border: '1px solid rgba(214, 180, 120, 0.25)',
-              padding: '8px 16px',
+              fontSize: 22,
+              letterSpacing: 2,
+              color: 'rgba(239, 229, 209, 0.92)',
+              background: 'rgba(16, 13, 10, 0.62)',
+              border: '1px solid rgba(214, 180, 120, 0.28)',
+              padding: '6px 14px',
               borderRadius: 4,
             }}
           >
@@ -129,7 +134,7 @@ export const FilmOverlay: React.FC<FilmOverlayProps> = ({
           style={{
             width: '100%',
             height: 3,
-            backgroundColor: 'rgba(239, 229, 209, 0.16)',
+            backgroundColor: 'rgba(239, 229, 209, 0.18)',
             borderRadius: 2,
             overflow: 'hidden',
           }}
