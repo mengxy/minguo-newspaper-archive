@@ -27,3 +27,7 @@ docs/*-publish-runbook.md
 video/node_modules/
 video/out/
 video/public/assets/
+
+# Python bytecode
+__pycache__/
+*.pyc
