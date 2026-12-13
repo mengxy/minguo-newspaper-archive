@@ -18,3 +18,6 @@ tmp/
 # 本地个人协作说明与社媒运营手册（仅保留本地，不随公开仓库提交）
 AGENTS.md
 docs/*-publish-runbook.md
+
+# 仅公开通用协作规则
+!docs/AGENTS.md
