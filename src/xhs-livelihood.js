@@ -410,63 +410,83 @@ function buildStoryCardHtml({ dateBadge, index, total, tag, title, highlight, bo
 }
 
 async function generateNanoBananaSceneBg(date, prompt, outputDir) {
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
-  if (!apiKey || /^your_.*_here$/i.test(apiKey) || !prompt) return null;
+  const keys = [
+    process.env.GEMINI_API_KEY,
+    process.env.GEMINI_API_KEY_BACKUP,
+    process.env.GOOGLE_API_KEY,
+  ]
+    .map((k) => String(k || '').trim())
+    .filter((k, i, arr) => k && !/^your_.*_here$/i.test(k) && arr.indexOf(k) === i);
+
+  if (keys.length === 0 || !prompt) return null;
 
   const model = (process.env.NANO_BANANA_MODEL || 'gemini-nano-banana-3').trim();
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: { apiVersion: 'v1beta', timeout: 180_000 },
-  });
+  let lastErr = null;
 
-  logger.info(`正在调用 ${model} 生成小红书 3:4 民生场景底图...`);
-  const resp = await ai.interactions.create({
-    model,
-    input: prompt,
-    response_modalities: ['image'],
-    generation_config: { thinking_level: 'medium' },
-    response_format: {
-      type: 'image',
-      aspect_ratio: '3:4',
-      image_size: '1K',
-    },
-  });
+  for (let idx = 0; idx < keys.length; idx++) {
+    const apiKey = keys[idx];
+    const keyLabel = idx === 0 ? '主 Key' : `备用 Key #${idx}`;
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { apiVersion: 'v1beta', timeout: 180_000 },
+    });
 
-  let b64 = resp?.output_image?.data || '';
-  let mime = resp?.output_image?.mime_type || 'image/jpeg';
+    try {
+      logger.info(`正在调用 ${model}（${keyLabel}）生成小红书 3:4 民生场景底图...`);
+      const resp = await ai.interactions.create({
+        model,
+        input: prompt,
+        response_modalities: ['image'],
+        generation_config: { thinking_level: 'medium' },
+        response_format: {
+          type: 'image',
+          aspect_ratio: '3:4',
+          image_size: '1K',
+        },
+      });
 
-  if (!b64 && Array.isArray(resp?.steps)) {
-    for (const step of resp.steps) {
-      for (const item of step?.content || []) {
-        if (item?.type === 'image' && item?.data) {
-          b64 = item.data;
-          mime = item.mime_type || mime;
-          break;
+      let b64 = resp?.output_image?.data || '';
+      let mime = resp?.output_image?.mime_type || 'image/jpeg';
+
+      if (!b64 && Array.isArray(resp?.steps)) {
+        for (const step of resp.steps) {
+          for (const item of step?.content || []) {
+            if (item?.type === 'image' && item?.data) {
+              b64 = item.data;
+              mime = item.mime_type || mime;
+              break;
+            }
+          }
+          if (b64) break;
         }
       }
-      if (b64) break;
-    }
-  }
-  if (!b64 && Array.isArray(resp?.outputs)) {
-    for (const out of resp.outputs) {
-      if (out?.type === 'image' && out?.data) {
-        b64 = out.data;
-        mime = out.mime_type || mime;
-        break;
+      if (!b64 && Array.isArray(resp?.outputs)) {
+        for (const out of resp.outputs) {
+          if (out?.type === 'image' && out?.data) {
+            b64 = out.data;
+            mime = out.mime_type || mime;
+            break;
+          }
+        }
       }
+
+      if (!b64) {
+        throw new Error(`${model} 未返回图片数据`);
+      }
+
+      const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+      const destPath = path.join(outputDir, `${date}_小红书民生封面_底图.${ext}`);
+      await ensureDir(outputDir);
+      await fs.writeFile(destPath, Buffer.from(b64, 'base64'));
+      logger.success(`Nano Banana 场景底图已保存（${keyLabel}）：${destPath}`);
+      return destPath;
+    } catch (err) {
+      lastErr = err;
+      logger.warn(`${model}（${keyLabel}）调用失败：${err.message}`);
     }
   }
 
-  if (!b64) {
-    throw new Error(`${model} 未返回图片数据`);
-  }
-
-  const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
-  const destPath = path.join(outputDir, `${date}_小红书民生封面_底图.${ext}`);
-  await ensureDir(outputDir);
-  await fs.writeFile(destPath, Buffer.from(b64, 'base64'));
-  logger.success(`Nano Banana 场景底图已保存：${destPath}`);
-  return destPath;
+  throw lastErr || new Error(`${model} 生图失败`);
 }
 
 async function renderLivelihoodVisuals(date, minguoDate, postData, items) {
