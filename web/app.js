@@ -2068,18 +2068,23 @@ function renderCurateItems() {
       const globalIdx = allItems.findIndex((x) => x.id === it.id);
       const isFirst = globalIdx <= 0;
       const isLast = globalIdx === -1 || globalIdx >= allItems.length - 1;
+      const currentDate = els.curateDateSelect?.value || '';
+      const formatSrcLabel = (src) => {
+        const pd = src?.paper_date && src.paper_date !== currentDate ? `${src.paper_date.slice(5)} ` : '';
+        return `${pd}《${src.paper_name}》${src.edition || '第1版'}`;
+      };
       const srcBtns = (it.sources || [])
         .map((src) => {
           const boxAttr = Array.isArray(src.box_2d)
             ? ` data-box2d="${escapeHtml(JSON.stringify(src.box_2d))}"`
             : '';
+          const dateAttr = src.paper_date ? ` data-source-date="${escapeHtml(src.paper_date)}"` : '';
+          const label = formatSrcLabel(src);
           return `<button type="button" class="source-pill-btn" data-source-paper="${escapeHtml(
             src.paper_name
-          )}" data-source-edition="${escapeHtml(src.edition || '第1版')}"${boxAttr} title="点击查看《${escapeHtml(
-            src.paper_name
-          )}》${escapeHtml(src.edition || '第1版')}原图${src.box_2d ? '（自动红框定位）' : ''}">《${escapeHtml(
-            src.paper_name
-          )}》${escapeHtml(src.edition || '第1版')}</button>`;
+          )}" data-source-edition="${escapeHtml(src.edition || '第1版')}"${dateAttr}${boxAttr} title="点击查看${escapeHtml(
+            label
+          )}原图${src.box_2d ? '（自动红框定位）' : ''}">${escapeHtml(label)}</button>`;
         })
         .join('');
       const clipCards = (it.sources || [])
@@ -2088,14 +2093,15 @@ function renderCurateItems() {
           const boxAttr = Array.isArray(src.box_2d)
             ? ` data-box2d="${escapeHtml(JSON.stringify(src.box_2d))}"`
             : '';
-          const label = `《${src.paper_name}》${src.edition || '第1版'}`;
+          const dateAttr = src.paper_date ? ` data-source-date="${escapeHtml(src.paper_date)}"` : '';
+          const label = formatSrcLabel(src);
           return `
             <div class="item-clip-card">
               <button
                 type="button"
                 class="item-clip-thumb-btn"
                 data-source-paper="${escapeHtml(src.paper_name)}"
-                data-source-edition="${escapeHtml(src.edition || '第1版')}"${boxAttr}
+                data-source-edition="${escapeHtml(src.edition || '第1版')}"${dateAttr}${boxAttr}
                 title="点击放大原图并红框定位 ${escapeHtml(label)}"
               >
                 <img class="item-clip-thumb" src="${escapeHtml(src.clip_url)}" alt="${escapeHtml(
@@ -2513,7 +2519,7 @@ function bindCurateEvents() {
         }
       }
       openReaderForPaper(
-        els.curateDateSelect.value,
+        srcBtn.dataset.sourceDate || els.curateDateSelect.value,
         srcBtn.dataset.sourcePaper,
         srcBtn.dataset.sourceEdition,
         box2d

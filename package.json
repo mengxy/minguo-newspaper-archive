@@ -4,13 +4,14 @@
   "description": "民国历史报纸头版高清影印图片自动化抓取与多模态摘要生成工具（基于 Node.js ESM + Playwright）",
   "type": "module",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.5.0"
   },
   "scripts": {
     "auth": "node src/auth.js",
     "start": "node src/index.js",
     "scrape": "node src/index.js",
     "summarize": "node src/summarizer.js",
+    "catalog": "node src/article-catalog.js",
     "cover-prompt": "node src/cover-prompt.js",
     "daily": "node src/daily-job.js",
     "web": "node src/server.js",
@@ -25,6 +26,7 @@
     "@google/genai": "^3.9.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "dotenv": "^16.4.7",
+    "opencc-js": "^1.4.2",
     "playwright": "^1.50.0",
     "zod": "^4.6.7"
   },

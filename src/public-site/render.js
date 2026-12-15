@@ -3,6 +3,7 @@ import path from 'node:path';
 import { buildXhsCoverPrompt } from '../cover-prompt.js';
 import {
   fileExists,
+  formatSourceCitation,
   getHundredYearsAgoDate,
   readJson,
   toMinguoDate,
@@ -28,13 +29,24 @@ export function getPublicSiteConfig(overrides = {}) {
   );
   const siteName = overrides.siteName || process.env.PUBLIC_SITE_NAME || '百年前的今天';
   const rawX = (overrides.socialXUrl ?? process.env.PUBLIC_SOCIAL_X_URL ?? 'https://x.com/bainianToday').trim();
+  const rawGithub = (
+    overrides.githubUrl ??
+    process.env.PUBLIC_GITHUB_URL ??
+    'https://github.com/mengxy/minguo-newspaper-archive'
+  ).trim();
+  const githubUrl = rawGithub.toLowerCase() === 'none' ? '' : rawGithub;
+  const cfWebAnalyticsToken = (
+    overrides.cfWebAnalyticsToken ??
+    process.env.PUBLIC_CF_WEB_ANALYTICS_TOKEN ??
+    ''
+  ).trim();
   const socialLinks = [
     { label: '关注 X (@bainianToday)', url: rawX.toLowerCase() === 'none' ? '' : rawX },
     { label: '小红书主页', url: (overrides.socialXhsUrl || process.env.PUBLIC_SOCIAL_XHS_URL || '').trim() },
     { label: '微博主页', url: (overrides.socialWeiboUrl || process.env.PUBLIC_SOCIAL_WEIBO_URL || '').trim() },
     { label: '即刻主页', url: (overrides.socialJikeUrl || process.env.PUBLIC_SOCIAL_JIKE_URL || '').trim() },
   ].filter((item) => item.url);
-  return { siteUrl, siteName, socialLinks };
+  return { siteUrl, siteName, socialLinks, githubUrl, cfWebAnalyticsToken };
 }
 
 export function escapeHtml(text) {
@@ -725,11 +737,13 @@ export async function loadPublicArchive(options = {}) {
           newsItems.push({
             id: item.id || '',
             order: item.order ?? 999,
+            event_date: item.event_date || date,
             title: item.title || '',
             category: item.category || '',
             importance: item.importance ?? 3,
             summary: item.summary || '',
             sources: (item.sources || []).map((s) => ({
+              paper_date: s.paper_date || date,
               paper_name: s.paper_name || '',
               edition: s.edition || '第1版',
             })),
@@ -751,6 +765,7 @@ export async function loadPublicArchive(options = {}) {
               const edNum =
                 Number(/^第(\d+)版$/.exec(edLabel)?.[1]) || 1;
               clipSources.push({
+                paper_date: src.paper_date || date,
                 paper_name: src.paper_name,
                 edition: edLabel,
                 edition_number: edNum,
@@ -769,6 +784,7 @@ export async function loadPublicArchive(options = {}) {
           if (clipSources.length > 0) {
             newsClips.push({
               item_id: item.id,
+              event_date: item.event_date || date,
               title: item.title || '',
               category: item.category || '',
               summary: item.summary || '',
@@ -897,12 +913,19 @@ a{color:inherit}
 .seal-logo{width:42px;height:42px;display:block;flex-shrink:0;object-fit:contain}
 .brand-title{margin:0;font-family:var(--serif);font-size:clamp(20px,2.6vw,26px);font-weight:800;letter-spacing:.05em;line-height:1.2}
 .brand-sub{margin:2px 0 0;font-size:12px;color:var(--sub)}
+.brand-mobile-right{display:none;align-items:center;gap:8px;flex-shrink:0}
 .brand-date-mobile{display:none;font-family:var(--mono);font-size:13px;font-weight:700;color:var(--red);white-space:nowrap;flex-shrink:0}
+.mobile-gh-link{display:inline-flex;align-items:center;gap:4px;text-decoration:none;font-size:12px;font-weight:700;padding:3px 8px;border:1px solid var(--strong);background:var(--bg);color:var(--strong);white-space:nowrap;line-height:1.3}
+.mobile-gh-link:hover{background:var(--strong);color:var(--bg)}
+.mobile-gh-link svg,.nav-gh svg,.share-pill-gh svg{width:14px;height:14px;display:block;flex-shrink:0}
 .pub-nav{display:flex;gap:8px;align-items:center;flex-wrap:nowrap}
 .nav-link{text-decoration:none;font-size:13px;font-weight:600;padding:5px 11px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;font-family:inherit;white-space:nowrap}
 .nav-link:hover,.nav-link.active{border-color:var(--strong);background:var(--strong);color:var(--bg)}
 .nav-rand{border-color:rgba(155,34,38,.35);color:var(--red)}
 .nav-rand:hover{border-color:var(--red);background:var(--red);color:#fff}
+.nav-gh{display:inline-flex;align-items:center;gap:5px;border-color:var(--strong);color:var(--strong)}
+.nav-gh .gh-star{font-size:11px;padding-left:6px;border-left:1px solid var(--line);color:var(--red);font-weight:700}
+.nav-gh:hover .gh-star{border-left-color:rgba(245,240,230,.35);color:#F5D08A}
 .hero{margin-top:20px;background:var(--card);border:1px solid var(--line);border-left:5px solid var(--red);padding:24px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(240px,340px);gap:24px;align-items:center}
 .tag-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .badge-red{background:var(--red);color:#fff;font-size:12px;font-weight:700;padding:2px 9px}
@@ -964,6 +987,8 @@ a{color:inherit}
 .share-btn{appearance:none;background:var(--red);color:#fff;border:1px solid var(--red);padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:none}
 .share-pill{text-decoration:none;background:var(--bg);color:var(--ink);border:1px solid var(--line);padding:7px 12px;font-size:13px;font-weight:600}
 .share-pill:hover{border-color:var(--strong)}
+.share-pill-gh{display:inline-flex;align-items:center;gap:6px;border-color:var(--strong);color:var(--strong)}
+.share-pill-gh:hover{background:var(--strong);color:var(--bg)}
 .paper-ref{appearance:none;background:var(--red-soft);color:var(--red);border:none;border-bottom:1px dashed rgba(155,34,38,.55);padding:0 4px;margin:0 1px;font:inherit;font-weight:600;cursor:pointer;border-radius:2px}
 .paper-ref:hover{background:var(--red);color:#fff}
 .clips-section{margin-top:26px;padding-top:18px;border-top:1px dashed var(--line)}
@@ -1022,8 +1047,11 @@ a{color:inherit}
 .lb-stage img{display:block;max-width:none;max-height:none}
 .lb-highlight{position:absolute;border:3px solid #dc2626;background:rgba(220,38,38,.12);box-shadow:0 0 0 2px rgba(255,255,255,.78),0 0 18px rgba(220,38,38,.45);pointer-events:none;box-sizing:border-box}
 .lb-highlight.hidden{display:none}
-@media(max-width:820px){.wrap{padding:8px 10px 40px}.pub-header{padding:8px 12px;border-top-width:3px}.pub-brand-row{gap:8px;flex-wrap:nowrap}.pub-brand{gap:8px}.seal-logo{width:32px;height:32px}.brand-title{font-size:18px;letter-spacing:.03em;white-space:nowrap}.brand-sub{display:none}.brand-date-mobile{display:inline-block}.pub-nav{display:none}.hero{grid-template-columns:minmax(0,1fr);padding:16px;gap:14px}.article-box{padding:16px}.sec-head{margin:20px 0 10px}.sec-head h2,.sec-head h1{font-size:18px}}
+@media(max-width:820px){.wrap{padding:8px 10px 40px}.pub-header{padding:8px 12px;border-top-width:3px}.pub-brand-row{gap:8px;flex-wrap:nowrap}.pub-brand{gap:8px}.seal-logo{width:32px;height:32px}.brand-title{font-size:18px;letter-spacing:.03em;white-space:nowrap}.brand-sub{display:none}.brand-mobile-right{display:inline-flex}.brand-date-mobile{display:inline-block}.pub-nav{display:none}.hero{grid-template-columns:minmax(0,1fr);padding:16px;gap:14px}.article-box{padding:16px}.sec-head{margin:20px 0 10px}.sec-head h2,.sec-head h1{font-size:18px}}
 `.trim();
+
+const GITHUB_ICON_SVG =
+  '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';
 
 export function renderLayout({
   title,
@@ -1041,7 +1069,7 @@ export function renderLayout({
   contentHtml,
   extraScript = '',
 }) {
-  const { siteUrl, siteName } = siteConfig;
+  const { siteUrl, siteName, githubUrl = '', cfWebAnalyticsToken = '' } = siteConfig;
   const canonicalUrl = `${siteUrl}${canonicalPath}`;
   const absOgImage = ogImageUrl
     ? ogImageUrl.startsWith('http')
@@ -1071,6 +1099,24 @@ export function renderLayout({
     allDates.length > 1
       ? `<script>(function(){var b=document.getElementById('randDayBtn');if(!b)return;b.addEventListener('click',function(){var d=(b.dataset.dates||'').split(',').filter(Boolean);if(!d.length)return;var m=/\\/day\\/(\\d{4}-\\d{2}-\\d{2})\\//.exec(location.pathname);var c=m?m[1]:'';var p=d.length>1&&c?d.filter(function(x){return x!==c;}):d;location.href='/day/'+p[Math.floor(Math.random()*p.length)]+'/';});})();</script>`
       : '';
+  const githubNavHtml = githubUrl
+    ? `<a class="nav-link nav-gh" href="${escapeHtml(
+        githubUrl
+      )}" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 查看开源仓库并点 Star">${GITHUB_ICON_SVG}<span>GitHub</span><span class="gh-star">★ Star</span></a>`
+    : '';
+  const githubMobileHtml = githubUrl
+    ? `<a class="mobile-gh-link" href="${escapeHtml(
+        githubUrl
+      )}" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 查看开源仓库并点 Star">${GITHUB_ICON_SVG}<span>Star</span></a>`
+    : '';
+  const githubFooterHtml = githubUrl
+    ? ` · <a href="${escapeHtml(githubUrl)}" target="_blank" rel="noopener noreferrer">GitHub 开源</a>`
+    : '';
+  const cfBeaconScript = cfWebAnalyticsToken
+    ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='${JSON.stringify({
+        token: cfWebAnalyticsToken,
+      }).replace(/'/g, '&#39;')}'></script>`
+    : '';
 
   return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -1112,11 +1158,18 @@ export function renderLayout({
             <p class="brand-sub">左图右史 · 每日 00:00 翻开百年前的民国老报头版</p>
           </div>
         </a>
-        ${headerDate ? `<span class="brand-date-mobile">${escapeHtml(headerDate)}</span>` : ''}
+        ${
+          headerDate || githubMobileHtml
+            ? `<div class="brand-mobile-right">${
+                headerDate ? `<span class="brand-date-mobile">${escapeHtml(headerDate)}</span>` : ''
+              }${githubMobileHtml}</div>`
+            : ''
+        }
         <nav class="pub-nav" aria-label="主导航">
           <a class="nav-link nav-home ${activeNav === 'home' ? 'active' : ''}" href="/">左图右史</a>
           <a class="nav-link ${activeNav === 'archive' ? 'active' : ''}" href="/archive/">往期目录</a>
           ${randomBtnHtml}
+          ${githubNavHtml}
         </nav>
       </div>
     </header>
@@ -1125,11 +1178,12 @@ export function renderLayout({
     </main>
     <footer class="pub-footer" data-nosnippet>
       <span><strong>${escapeHtml(siteName)}</strong> · 报刊影印源于公开历史数字文献馆藏，新闻汇总由 AI 辅助辨识与编校，仅供历史阅读与研究参考。</span>
-      <span><a href="/">左图右史首页</a> · <a href="/archive/">编年总目录</a> · <a href="/sitemap.xml">站点地图</a> · <a href="/feed.xml">RSS 订阅</a> · <a href="/llms.txt">AI 索引 (llms.txt)</a></span>
+      <span><a href="/">左图右史首页</a> · <a href="/archive/">编年总目录</a>${githubFooterHtml} · <a href="/sitemap.xml">站点地图</a> · <a href="/feed.xml">RSS 订阅</a> · <a href="/llms.txt">AI 索引 (llms.txt)</a></span>
     </footer>
   </div>
   ${randomScript}
   ${extraScript}
+  ${cfBeaconScript}
 </body>
 </html>`;
 }
@@ -1158,6 +1212,11 @@ function renderShareFollowCard(day, siteConfig) {
         )}</a>`
     )
     .join('');
+  const githubPill = siteConfig.githubUrl
+    ? `<a class="share-pill share-pill-gh" href="${escapeHtml(
+        siteConfig.githubUrl
+      )}" target="_blank" rel="noopener noreferrer">${GITHUB_ICON_SVG}<span>GitHub 开源 · Star</span></a>`
+    : '';
 
   const xhsCardsHtml =
     Array.isArray(day.xhs_cards) && day.xhs_cards.length > 0
@@ -1189,11 +1248,14 @@ function renderShareFollowCard(day, siteConfig) {
         <h3 class="share-title">每天凌晨 00:00 同步更新「百年前的今天」</h3>
         <p class="share-desc">收藏 <strong>bainian.today</strong> 每天来看百年前的老报头条${
           day.xhs_cover_image ? '；手机端可直接长按或保存左侧 3:4 复古封面图分享到朋友圈或小红书。' : '，或一键复制链接分享给同好。'
+        }${
+          siteConfig.githubUrl ? '本站老报采集、AI 版面识读与建站代码已开源至 GitHub，欢迎 Star 支持。' : ''
         }</p>
         <div class="share-actions">
           <button type="button" class="share-btn" id="pubShareBtn">一键分享本期</button>
           ${saveCoverBtn}
           ${socialPills}
+          ${githubPill}
         </div>
       </div>
       ${xhsCardsHtml}
@@ -1376,7 +1438,12 @@ export function renderHomePage(archive, overrides = {}) {
     ? `${featured.date}${featured.minguo_date ? `（${featured.minguo_date}）` : ''}百年前的今天：汇集《申报》《大公报》《益世报》《晨报》等高清原版影印与当日要闻——${featured.excerpt}`
     : '百年前的今天历史报纸在线阅读与归档，汇集《申报》《大公报》《益世报》《晨报》等高清原版影印与每日新闻摘要。';
 
-  const sameAs = (siteConfig.socialLinks || []).map((s) => s.url);
+  const sameAs = Array.from(
+    new Set([
+      ...(siteConfig.socialLinks || []).map((s) => s.url),
+      ...(siteConfig.githubUrl ? [siteConfig.githubUrl] : []),
+    ])
+  );
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
@@ -1571,16 +1638,28 @@ export function renderDayPage(archive, date, overrides = {}) {
           const cards = day.news_clips
             .map((item) => {
               const primary = item.sources[0];
+              const primaryCrossDay = Boolean(primary.paper_date && primary.paper_date !== day.date);
+              const primaryLabel = formatSourceCitation(primary, day.date);
               const primaryIdx =
                 scanLookup.get(`${primary.paper_name}#${primary.edition_number}`) ??
                 scanFirstLookup.get(primary.paper_name) ??
                 0;
-              const primaryBoxAttr = Array.isArray(primary.box_2d)
-                ? ` data-box2d="${escapeHtml(JSON.stringify(primary.box_2d))}"`
-                : '';
+              const primaryBoxAttr =
+                !primaryCrossDay && Array.isArray(primary.box_2d)
+                  ? ` data-box2d="${escapeHtml(JSON.stringify(primary.box_2d))}"`
+                  : '';
 
               const srcButtons = item.sources
                 .map((s) => {
+                  const isCrossDay = Boolean(s.paper_date && s.paper_date !== day.date);
+                  const label = formatSourceCitation(s, day.date);
+                  if (isCrossDay) {
+                    return `<a class="paper-ref" href="/day/${escapeHtml(
+                      s.paper_date
+                    )}/" title="该事件发生于 ${escapeHtml(day.date)}，见报于 ${escapeHtml(label)}">${escapeHtml(
+                      label
+                    )}</a>`;
+                  }
                   const sIdx =
                     scanLookup.get(`${s.paper_name}#${s.edition_number}`) ??
                     scanFirstLookup.get(s.paper_name) ??
@@ -1588,26 +1667,31 @@ export function renderDayPage(archive, date, overrides = {}) {
                   const sBoxAttr = Array.isArray(s.box_2d)
                     ? ` data-box2d="${escapeHtml(JSON.stringify(s.box_2d))}"`
                     : '';
-                  return `<button type="button" class="paper-ref" data-lb-idx="${sIdx}"${sBoxAttr} title="点击查看《${escapeHtml(
-                    s.paper_name
-                  )}》${escapeHtml(s.edition)}整版并红框定位">《${escapeHtml(s.paper_name)}》${escapeHtml(
-                    s.edition
-                  )}</button>`;
+                  return `<button type="button" class="paper-ref" data-lb-idx="${sIdx}"${sBoxAttr} title="点击查看${escapeHtml(
+                    label
+                  )}整版并红框定位">${escapeHtml(label)}</button>`;
                 })
                 .join('');
+
+              const clipImgEl = `<img class="clip-card-img" src="${escapeHtml(primary.clip_url)}" alt="${escapeHtml(
+                item.title
+              )}（${escapeHtml(primaryLabel)}局部）" width="${primary.width}" height="${
+                primary.height
+              }" loading="lazy" decoding="async" />`;
+              const clipWrapHtml = primaryCrossDay
+                ? `<a class="clip-card-img-wrap" href="${escapeHtml(
+                    primary.clip_url
+                  )}" target="_blank" rel="noopener" aria-label="查看${escapeHtml(primaryLabel)}局部切片「${escapeHtml(
+                    item.title
+                  )}」">${clipImgEl}</a>`
+                : `<button type="button" class="clip-card-img-wrap" data-lb-idx="${primaryIdx}"${primaryBoxAttr} aria-label="查看${escapeHtml(
+                    primaryLabel
+                  )}整版并红框定位「${escapeHtml(item.title)}」">${clipImgEl}</button>`;
 
               return `
                 <article class="clip-card">
                   <div class="clip-card-head">${escapeHtml(item.title)}</div>
-                  <button type="button" class="clip-card-img-wrap" data-lb-idx="${primaryIdx}"${primaryBoxAttr} aria-label="查看《${escapeHtml(
-                    primary.paper_name
-                  )}》${escapeHtml(primary.edition)}整版并红框定位「${escapeHtml(item.title)}」">
-                    <img class="clip-card-img" src="${escapeHtml(primary.clip_url)}" alt="${escapeHtml(
-                      item.title
-                    )}（《${escapeHtml(primary.paper_name)}》${escapeHtml(primary.edition)}局部）" width="${
-                      primary.width
-                    }" height="${primary.height}" loading="lazy" decoding="async" />
-                  </button>
+                  ${clipWrapHtml}
                   <div class="clip-card-foot">原报定位：${srcButtons}</div>
                 </article>
               `;
@@ -1658,7 +1742,7 @@ export function renderDayPage(archive, date, overrides = {}) {
       <div class="aeo-qa-foot">
         <span>所属年份：<a href="/year/${escapeHtml(day.year)}/">${escapeHtml(day.year)}年报刊</a></span>
         <span>收录报刊：${paperLinksInline}</span>
-        <span>机器可读：<a href="/day/${escapeHtml(day.date)}/index.md">Markdown 文本</a> · <a href="/day/${escapeHtml(day.date)}/digest.json">JSON 摘要</a></span>
+        <span>机器可读：<a href="/day/${escapeHtml(day.date)}/index.md" rel="nofollow">Markdown 文本</a> · <a href="/day/${escapeHtml(day.date)}/digest.json" rel="nofollow">JSON 摘要</a></span>
       </div>
     </section>
   `;
@@ -1683,7 +1767,7 @@ export function renderDayPage(archive, date, overrides = {}) {
         <span>收录报刊：${day.paper_names.map((n) => `《${escapeHtml(n)}》`).join('、')} · 共 ${
           day.papers.length
         } 个高清影印版面${day.has_digest ? ' · 点击文中红标出处可直达对应原报' : ''}</span>
-        <a class="nav-link" href="/?date=${escapeHtml(day.date)}">🗺️ 回到左图右史查看本日战局 →</a>
+        <a class="nav-link" href="/#date=${escapeHtml(day.date)}">🗺️ 回到左图右史查看本日战局 →</a>
       </div>
       ${contextCardHtml}
       ${digestHtml}
@@ -2211,19 +2295,20 @@ export function renderNotFoundPage(overrides = {}) {
 export function renderSitemapXml(archive, overrides = {}) {
   const { siteUrl } = getPublicSiteConfig(overrides);
   const papers = getArchivePapers(archive);
+  const latestLastmod = (archive.days[0]?.published_at || archive.days[0]?.scraped_at || '').slice(0, 10);
   const urls = [
-    { loc: `${siteUrl}/`, changefreq: 'daily', priority: '1.0', images: [] },
-    { loc: `${siteUrl}/archive/`, changefreq: 'daily', priority: '0.9', images: [] },
+    { loc: `${siteUrl}/`, lastmod: latestLastmod, changefreq: 'daily', priority: '1.0', images: [] },
+    { loc: `${siteUrl}/archive/`, lastmod: latestLastmod, changefreq: 'daily', priority: '0.9', images: [] },
     ...archive.years.map(([yr, list]) => ({
       loc: `${siteUrl}/year/${yr}/`,
-      lastmod: (list[0]?.scraped_at || `${yr}-12-31`).slice(0, 10),
+      lastmod: (list[0]?.published_at || list[0]?.scraped_at || `${yr}-12-31`).slice(0, 10),
       changefreq: 'weekly',
       priority: '0.8',
       images: [],
     })),
     ...papers.map((p) => ({
       loc: `${siteUrl}/paper/${p.slug}/`,
-      lastmod: (p.days[0]?.scraped_at || `${p.days[0]?.date || '1926-12-01'}`).slice(0, 10),
+      lastmod: (p.days[0]?.published_at || p.days[0]?.scraped_at || `${p.days[0]?.date || '1926-12-01'}`).slice(0, 10),
       changefreq: 'daily',
       priority: '0.8',
       images: [],
@@ -2247,7 +2332,7 @@ export function renderSitemapXml(archive, overrides = {}) {
       }
       return {
         loc: `${siteUrl}/day/${d.date}/`,
-        lastmod: (d.scraped_at || `${d.date}T00:00:00Z`).slice(0, 10),
+        lastmod: (d.published_at || d.scraped_at || `${d.date}T00:00:00Z`).slice(0, 10),
         changefreq: 'monthly',
         priority: d.has_digest ? '0.9' : '0.7',
         images,
@@ -2463,10 +2548,12 @@ export function buildDayDigestJson(day, siteConfig) {
     news_clips: Array.isArray(day.news_clips)
       ? day.news_clips.map((item) => ({
           item_id: item.item_id,
+          event_date: item.event_date || day.date,
           title: item.title,
           category: item.category,
           summary: item.summary,
           sources: (item.sources || []).map((s) => ({
+            paper_date: s.paper_date || day.date,
             paper_name: s.paper_name,
             edition: s.edition,
             edition_number: s.edition_number,

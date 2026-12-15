@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   ensureDir,
   fileExists,
+  formatSourceCitation,
   logger,
   withRetry,
   writeJsonAtomic,
@@ -19,15 +20,16 @@ function getProofreadReportPath(date) {
   return path.join(getOutputDir(), `${date}_校对报告.json`);
 }
 
-function formatVerifiedItemsForProofread(items = []) {
+function formatVerifiedItemsForProofread(items = [], date = '') {
   return items
     .map((item, idx) => {
       const srcStr =
         Array.isArray(item.sources) && item.sources.length > 0
-          ? item.sources.map((s) => `《${s.paper_name}》${s.edition || '第1版'}`).join('、')
+          ? item.sources.map((s) => formatSourceCitation(s, date)).filter(Boolean).join('、')
           : '出处见原报';
+      const evTag = item.event_date ? ` | 核定发生日 ${item.event_date}` : '';
       return [
-        `${idx + 1}. [${item.category || '时政'} | 重要度 ${item.importance || 3}/5] ${item.title}`,
+        `${idx + 1}. [${item.category || '时政'} | 重要度 ${item.importance || 3}/5${evTag}] ${item.title}`,
         `   核定出处：${srcStr}`,
         `   核定事实：${item.summary}`,
       ].join('\n');
@@ -42,7 +44,7 @@ function buildProofreadPrompts({ date, minguoDate, draftMarkdown, items, imagePa
     '你是一位极其严谨的《新闻联播》级历史新闻资深编审与文字校对专家。',
     '你的任务是对另一位模型撰写的《百年前的今天》新闻通稿进行事实核查、体裁规范与措辞润色。',
     '核心核查标准：',
-    '1. **事实与出处零差错**：逐条对照【已核定新闻条目】，核查人名、地名、机构名、官职、时间、数字以及括号内报纸出处 `（《XX报》第X版）` 是否与核定条目完全一致。严禁编造未出现的事实、人名、数字或报纸版次。',
+    '1. **事实、发生日与出处零差错**：逐条对照【已核定新闻条目】，核查人名、地名、机构名、官职、时间、数字以及括号内报纸出处是否与核定条目完全一致。当日见报写 `（《XX报》第X版）`；若核定出处为隔日/后续见报（如 `12月26日《大公报》第2版`），则必须完整保留见报日期 `（12月26日《大公报》第2版）`，绝不可删去日期。严禁编造未出现的事实、人名、数字或报纸版次。',
     hasImages
       ? '   - **看图交叉核验**：若提供原报影印图片路径，请务必直接读取图片核对关键数字（如行情价格、兵力、日期）、人名（注意区分多姓合称如“寇田王”非单人“寇田玉”）、使节国别（如英使蓝浦森/蓝森）与地点，发现原条目因 OCR 误识或模型臆造导致的事实错误时，必须以原报图片为准在 revised_markdown 中直接纠正，并在 issues_found 中列出。'
       : '',
@@ -72,7 +74,7 @@ function buildProofreadPrompts({ date, minguoDate, draftMarkdown, items, imagePa
     }查验事实准确性、出处一致性与《新闻联播》正式新闻措辞：`,
     '',
     '【已核定新闻条目（参考依据，若与原报影印图冲突则以原报图片为准）】',
-    formatVerifiedItemsForProofread(items),
+    formatVerifiedItemsForProofread(items, date),
     imageSection,
     '',
     '【待校对新闻稿正文】',
@@ -140,8 +142,11 @@ async function collectProofreadImagePaths(date, items = []) {
     for (const src of item?.sources || []) {
       const paper = String(src?.paper_name || '').trim();
       const edition = String(src?.edition || '第1版').trim();
+      const paperDate = /^\d{4}-\d{2}-\d{2}$/.test(String(src?.paper_date || ''))
+        ? src.paper_date
+        : date;
       if (!paper) continue;
-      const pagePath = path.join(outputDir, `${date}_${paper}_${edition}.jpg`);
+      const pagePath = path.join(outputDir, `${paperDate}_${paper}_${edition}.jpg`);
       if (!seen.has(pagePath) && (await fileExists(pagePath))) {
         seen.add(pagePath);
         paths.push(pagePath);
@@ -317,12 +322,26 @@ async function runCodexProofread({ systemPrompt, userPrompt, model, timeoutMs = 
   }
 }
 
+function resolveProofreadDeepSeekEndpoint() {
+  const magpieOrigin = (process.env.MAGPIE_BASE_URL || '').trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
+  const rawBase = (process.env.LLM_BASE_URL || (magpieOrigin ? `${magpieOrigin}/v1` : 'https://api.deepseek.com'))
+    .trim()
+    .replace(/\/+$/, '');
+  const isMagpie =
+    Boolean(magpieOrigin && rawBase.startsWith(magpieOrigin)) ||
+    /(?:127\.0\.0\.1|localhost):3425/i.test(rawBase);
+  const rawKey = (process.env.LLM_API_KEY || process.env.MAGPIE_API_KEY || '').trim();
+  const apiKey = rawKey || (isMagpie ? 'magpie' : '');
+  return { baseUrl: rawBase, apiKey, isMagpie };
+}
+
 async function runDeepSeekProofread({ systemPrompt, userPrompt, model, timeoutMs = 180000 }) {
-  const apiKey = (process.env.LLM_API_KEY || '').trim();
-  const baseUrl = (process.env.LLM_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
+  const { baseUrl, apiKey, isMagpie } = resolveProofreadDeepSeekEndpoint();
   if (!apiKey) {
-    throw new Error('未配置 LLM_API_KEY，无法调用 DeepSeek 校对。');
+    throw new Error('未配置 LLM_API_KEY 或 MAGPIE_BASE_URL，无法调用 DeepSeek 校对。');
   }
+  const effectiveModel =
+    isMagpie && model && !model.includes('/') ? `auto/${model}` : model;
   const endpoint = baseUrl.endsWith('/chat/completions')
     ? baseUrl
     : `${baseUrl}/chat/completions`;
@@ -336,7 +355,7 @@ async function runDeepSeekProofread({ systemPrompt, userPrompt, model, timeoutMs
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model,
+          model: effectiveModel,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
@@ -356,17 +375,17 @@ async function runDeepSeekProofread({ systemPrompt, userPrompt, model, timeoutMs
     {
       maxRetries: 2,
       baseDelayMs: 2500,
-      label: `DeepSeek 校对 (${model})`,
+      label: `DeepSeek 校对 (${effectiveModel})`,
       shouldRetry: (err) => !err.status || err.status === 429 || err.status >= 500,
     }
   );
 
   const rawText = String(json?.choices?.[0]?.message?.content || '').trim();
   if (!rawText) {
-    throw new Error(`DeepSeek 校对模型 (${model}) 返回内容为空`);
+    throw new Error(`DeepSeek 校对模型 (${effectiveModel}) 返回内容为空`);
   }
   const parsed = parseProofreadJson(rawText);
-  return { ...parsed, provider: 'deepseek', model };
+  return { ...parsed, provider: 'deepseek', model: effectiveModel };
 }
 
 /**
@@ -384,8 +403,11 @@ export async function proofreadDigest({
   const mode = String(provider || 'auto').trim().toLowerCase();
   const agyModel = (mode === 'agy' && model) || process.env.AGY_PROOFREAD_MODEL || 'gemini-4-neon-medium';
   const codexModel = (mode === 'codex' && model) || process.env.CODEX_MODEL || 'gpt-5.6-luna';
+  const { isMagpie: proofreadUsesMagpie } = resolveProofreadDeepSeekEndpoint();
   const deepseekModel =
-    (mode === 'deepseek' && model) || process.env.PROOFREAD_DEEPSEEK_MODEL || 'deepseek-v4-pro';
+    (mode === 'deepseek' && model) ||
+    process.env.PROOFREAD_DEEPSEEK_MODEL ||
+    (proofreadUsesMagpie ? 'auto/deepseek-v4-pro' : 'deepseek-v4-pro');
 
   const useAgyImages = mode === 'agy' || (mode === 'auto' && process.env.PROOFREAD_AGY_VISION === 'true');
   const imagePaths = useAgyImages ? await collectProofreadImagePaths(date, items) : [];

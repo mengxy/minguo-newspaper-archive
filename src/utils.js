@@ -460,3 +460,60 @@ export async function tryImportOptional(relativePath, fromMetaUrl) {
     throw err;
   }
 }
+
+/**
+ * 对 YYYY-MM-DD 日期进行按天偏移（基于 UTC，避免夏令时与本地时区漂移）
+ */
+export function shiftIsoDate(isoDate, offsetDays = 0) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || '').trim());
+  if (!m) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + Number(offsetDays || 0)));
+  const y = d.getUTCFullYear();
+  const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const da = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${mo}-${da}`;
+}
+
+/**
+ * 将 YYYY-MM-DD 转为中文简写日期（与基准日期同年输出“12月26日”，跨年输出“1927年1月1日”）
+ */
+export function formatShortDateCn(isoDate, baseIsoDate = '') {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || '').trim());
+  if (!m) return String(isoDate || '').trim();
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const da = Number(m[3]);
+  const baseMatch = /^(\d{4})-\d{2}-\d{2}$/.exec(String(baseIsoDate || '').trim());
+  if (baseMatch && Number(baseMatch[1]) === y) {
+    return `${mo}月${da}日`;
+  }
+  return `${y}年${mo}月${da}日`;
+}
+
+/**
+ * 格式化报刊出处：若见报日期与事件归档日期不同，自动前置见报日期（如“12月26日《大公报》第2版”）
+ */
+export function formatSourceCitation(src, baseDate = '') {
+  const paperName = String(src?.paper_name || '').trim();
+  const edition = String(src?.edition || '第1版').trim() || '第1版';
+  if (!paperName) return '';
+  const paperDate = String(src?.paper_date || '').trim();
+  const datePrefix =
+    paperDate && /^\d{4}-\d{2}-\d{2}$/.test(paperDate) && baseDate && paperDate !== baseDate
+      ? formatShortDateCn(paperDate, baseDate)
+      : '';
+  return `${datePrefix}《${paperName}》${edition}`;
+}
+
+/**
+ * 获取事件归档前瞻窗口天数（默认 2，即扫描 T、T+1、T+2 三天报纸；范围 0~3）
+ */
+export function getEventLookaheadDays(override) {
+  const raw = override !== undefined && override !== null && override !== ''
+    ? override
+    : process.env.EVENT_LOOKAHEAD_DAYS;
+  if (raw === undefined || raw === null || raw === '') return 2;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 2;
+  return Math.max(0, Math.min(3, Math.round(n)));
+}

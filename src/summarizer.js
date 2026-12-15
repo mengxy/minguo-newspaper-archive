@@ -4,7 +4,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import {
-  applyClipAdjustments,
   buildContextRegion,
   computeCenteredCoverageBox,
   cropNewsClip,
@@ -19,11 +18,18 @@ import {
 import { ensureEnhancedScan } from './image-enhance.js';
 import { buildXhsCoverPrompt, extractCoverKeywords } from './cover-prompt.js';
 import { runKnowledgeAnchoredExtraction } from './knowledge.js';
+import {
+  getPageLayoutCachePath,
+  resolvePaddleOcrConfig,
+  transcribePagesWithPaddleOcrVl,
+} from './paddleocr-vl.js';
 import { proofreadDigest } from './proofreader.js';
 import {
   detectImageFormat,
   ensureDir,
   fileExists,
+  formatShortDateCn,
+  formatSourceCitation,
   isDirectRun,
   logger,
   readJson,
@@ -178,20 +184,69 @@ function isValidSecret(value) {
   return Boolean(s && s !== 'your_api_key_here' && s !== 'your_gemini_api_key_here');
 }
 
+function normalizeGatewayOrigin(rawUrl) {
+  const s = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!s) return '';
+  return s.replace(/\/(?:v1|v1beta)(?:\/.*)?$/i, '');
+}
+
 /**
- * 解析多模态大模型接口配置（同时支持 Google Gemini 原生 generateContent 与 OpenAI 兼容格式）
+ * 判断 URL 是否指向本机或显式配置的 Magpie 网关（默认 http://127.0.0.1:3425）
+ */
+export function isMagpieGatewayUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return false;
+  if (/(?:^https?:\/\/)?(?:127\.0\.0\.1|localhost):3425(?:\/|$)/i.test(s)) return true;
+  const configuredOrigin = normalizeGatewayOrigin(process.env.MAGPIE_BASE_URL || '');
+  if (configuredOrigin && normalizeGatewayOrigin(s) === configuredOrigin) return true;
+  return false;
+}
+
+/**
+ * 解析本机/统一 Magpie 网关配置（所有厂商 key 集中在 Magpie 管理时免重复填 URL 与 Key）
+ * @returns {{ origin: string, v1BaseUrl: string, apiKey: string } | null}
+ */
+export function resolveMagpieGateway() {
+  const candidates = [
+    process.env.MAGPIE_BASE_URL,
+    process.env.LLM_BASE_URL,
+    process.env.CLIP_VERIFY_BASE_URL,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    if (raw === process.env.MAGPIE_BASE_URL || isMagpieGatewayUrl(raw)) {
+      const origin = normalizeGatewayOrigin(raw);
+      if (!origin) continue;
+      const apiKey =
+        [process.env.MAGPIE_API_KEY, process.env.LLM_API_KEY, process.env.CLIP_VERIFY_API_KEY]
+          .map((v) => String(v || '').trim())
+          .find((v) => isValidSecret(v)) || 'magpie';
+      return {
+        origin,
+        v1BaseUrl: `${origin}/v1`,
+        apiKey,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * 解析多模态大模型接口配置（同时支持 Google Gemini 原生 generateContent 与 OpenAI 兼容 / Magpie 网关）
  */
 export function resolveLlmConfig() {
   const explicitProvider = (process.env.LLM_PROVIDER || 'auto').trim().toLowerCase();
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
   const openaiKey = (process.env.LLM_API_KEY || '').trim();
-  const llmBaseUrl = (process.env.LLM_BASE_URL || '').trim();
+  const magpie = resolveMagpieGateway();
+  const llmBaseUrl = (process.env.LLM_BASE_URL || magpie?.v1BaseUrl || '').trim();
   const timeoutMs = Number(process.env.LLM_TIMEOUT_MS) || 120000;
+  const usesMagpie = isMagpieGatewayUrl(llmBaseUrl);
 
   let provider = 'openai';
   if (explicitProvider === 'gemini') {
     provider = 'gemini';
-  } else if (explicitProvider === 'openai') {
+  } else if (explicitProvider === 'openai' || usesMagpie) {
     provider = 'openai';
   } else if (isValidSecret(geminiKey) && !isValidSecret(openaiKey)) {
     provider = 'gemini';
@@ -218,14 +273,39 @@ export function resolveLlmConfig() {
     return { provider: 'gemini', apiKey, baseUrl, model, timeoutMs };
   }
 
-  if (!isValidSecret(openaiKey)) {
+  const effectiveKey = isValidSecret(openaiKey) ? openaiKey : usesMagpie ? magpie?.apiKey || 'magpie' : '';
+  if (!isValidSecret(effectiveKey)) {
     throw new Error(
-      '未配置有效的 LLM_API_KEY 或 GEMINI_API_KEY。请在 .env 中填写 GEMINI_API_KEY（原生 Gemini）或 LLM_API_KEY（OpenAI 兼容接口）。'
+      '未配置有效的 LLM_API_KEY、MAGPIE_BASE_URL 或 GEMINI_API_KEY。请在 .env 中配置 MAGPIE_BASE_URL=http://127.0.0.1:3425（推荐）或 LLM_API_KEY。'
     );
   }
   const baseUrl = (llmBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const model = (process.env.LLM_MODEL || 'gpt-4o').trim();
-  return { provider: 'openai', apiKey: openaiKey, baseUrl, model, timeoutMs };
+  const defaultModel = usesMagpie ? 'auto/deepseek-flash' : 'gpt-4o';
+  const model = (process.env.LLM_MODEL || defaultModel).trim();
+  return { provider: 'openai', apiKey: effectiveKey, baseUrl, model, timeoutMs };
+}
+
+/**
+ * 解析推理/强文本模型名称（兼容 Magpie `auto/deepseek-v4-pro` 与直连 DeepSeek `deepseek-v4-pro`）
+ */
+export function resolveReasoningModel(cfgInput = null) {
+  const explicit = (
+    process.env.KNOWLEDGE_MODEL ||
+    process.env.LLM_REASONING_MODEL ||
+    process.env.LLM_TEXT_MODEL ||
+    ''
+  ).trim();
+  if (explicit) return explicit;
+  const cfg = cfgInput || resolveLlmConfig();
+  if (cfg.provider === 'openai') {
+    if (/^(auto|deepseek|qwenwork)\//i.test(cfg.model) || isMagpieGatewayUrl(cfg.baseUrl)) {
+      return 'auto/deepseek-v4-pro';
+    }
+    if (/deepseek/i.test(cfg.baseUrl)) {
+      return 'deepseek-v4-pro';
+    }
+  }
+  return cfg.model;
 }
 
 export async function invokeLlm({
@@ -388,40 +468,94 @@ export async function callVisionLlm({
   return invokeLlm({ systemPrompt, contentParts, temperature, label, cfgOverride, reasoningEffort });
 }
 
-/**
- * 切片自检专用的模型配置：可用 CLIP_VERIFY_BASE_URL / CLIP_VERIFY_API_KEY / CLIP_VERIFY_MODEL
- * 让「读局部小字」与高精度定位走更强的视觉模型。
- */
-function buildClipVerifyCfgOverride() {
-  const baseUrl = String(process.env.CLIP_VERIFY_BASE_URL || '').trim().replace(/\/+$/, '');
-  const apiKey = String(process.env.CLIP_VERIFY_API_KEY || '').trim();
-  const model = String(process.env.CLIP_VERIFY_MODEL || '').trim();
-  if (!baseUrl || !model) return null;
+function buildOpenAiStageCfgOverride({ baseUrlEnv, apiKeyEnv, modelEnv, defaultModel = '' }, fallback = null) {
+  const model = String(process.env[modelEnv] || '').trim() || defaultModel;
+  const explicitBase = String(process.env[baseUrlEnv] || '').trim().replace(/\/+$/, '');
+  const explicitKey = String(process.env[apiKeyEnv] || '').trim();
+  if (!model && !explicitBase) return fallback;
+
+  const magpie = resolveMagpieGateway();
+  const baseUrl =
+    explicitBase ||
+    fallback?.baseUrl ||
+    String(process.env.CLIP_VERIFY_BASE_URL || '').trim().replace(/\/+$/, '') ||
+    magpie?.v1BaseUrl ||
+    String(process.env.LLM_BASE_URL || '').trim().replace(/\/+$/, '');
+  const resolvedModel = model || fallback?.model || '';
+  if (!baseUrl || !resolvedModel) return fallback;
+
+  const apiKey =
+    (isValidSecret(explicitKey) ? explicitKey : '') ||
+    fallback?.apiKey ||
+    (isValidSecret(process.env.CLIP_VERIFY_API_KEY) ? String(process.env.CLIP_VERIFY_API_KEY).trim() : '') ||
+    magpie?.apiKey ||
+    (isValidSecret(process.env.LLM_API_KEY) ? String(process.env.LLM_API_KEY).trim() : '') ||
+    'magpie';
+
   return {
     provider: 'openai',
     baseUrl,
-    apiKey: apiKey || 'sk-local',
-    model,
+    apiKey,
+    model: resolvedModel,
   };
 }
 
 /**
- * 切片定位专用模型配置：优先读取 CLIP_LOCATE_*，未单独配置时自动复用强视觉模型 CLIP_VERIFY_*，
- * 避免用弱 flash 模型在整版密字上盲猜坐标导致偏框或串行。
+ * 切片视觉校验/精修专用模型配置：
+ * - 优先读 CLIP_VERIFY_MODEL（未填 CLIP_VERIFY_BASE_URL 时自动复用本机 Magpie / LLM_BASE_URL）；
+ * - 若网关为 Magpie 且未单独指定模型，默认走 codex/gpt-6.3-astra（不消耗 AI Studio 生图额度）。
+ */
+export function buildClipVerifyCfgOverride() {
+  const magpie = resolveMagpieGateway();
+  const defaultModel = magpie ? 'codex/gpt-6.3-astra' : '';
+  return buildOpenAiStageCfgOverride(
+    {
+      baseUrlEnv: 'CLIP_VERIFY_BASE_URL',
+      apiKeyEnv: 'CLIP_VERIFY_API_KEY',
+      modelEnv: 'CLIP_VERIFY_MODEL',
+      defaultModel,
+    },
+    null
+  );
+}
+
+/**
+ * 切片各子阶段视觉模型覆盖（均默认复用 CLIP_VERIFY_*，必要时可独立拆分）：
+ * - CLIP_LOCATE_*：无 OCR-layout 缓存或纯文本未命中时的整版定位
+ * - CLIP_REFINE_*：粘连块 / 超大块的局部上下文精修与 2x2 瓦片重搜
+ * - CLIP_SANITY_*：双框可视化终审
  */
 function buildClipLocateCfgOverride() {
-  const baseUrl = String(process.env.CLIP_LOCATE_BASE_URL || '').trim().replace(/\/+$/, '');
-  const apiKey = String(process.env.CLIP_LOCATE_API_KEY || '').trim();
-  const model = String(process.env.CLIP_LOCATE_MODEL || '').trim();
-  if (baseUrl && model) {
-    return {
-      provider: 'openai',
-      baseUrl,
-      apiKey: apiKey || 'sk-local',
-      model,
-    };
-  }
-  return buildClipVerifyCfgOverride();
+  return buildOpenAiStageCfgOverride(
+    {
+      baseUrlEnv: 'CLIP_LOCATE_BASE_URL',
+      apiKeyEnv: 'CLIP_LOCATE_API_KEY',
+      modelEnv: 'CLIP_LOCATE_MODEL',
+    },
+    buildClipVerifyCfgOverride()
+  );
+}
+
+function buildClipRefineCfgOverride() {
+  return buildOpenAiStageCfgOverride(
+    {
+      baseUrlEnv: 'CLIP_REFINE_BASE_URL',
+      apiKeyEnv: 'CLIP_REFINE_API_KEY',
+      modelEnv: 'CLIP_REFINE_MODEL',
+    },
+    buildClipVerifyCfgOverride()
+  );
+}
+
+function buildClipSanityCfgOverride() {
+  return buildOpenAiStageCfgOverride(
+    {
+      baseUrlEnv: 'CLIP_SANITY_BASE_URL',
+      apiKeyEnv: 'CLIP_SANITY_API_KEY',
+      modelEnv: 'CLIP_SANITY_MODEL',
+    },
+    buildClipVerifyCfgOverride()
+  );
 }
 
 function getClipReasoningEffort() {
@@ -433,18 +567,28 @@ function getClipReasoningEffort() {
 /**
  * 纯文本调用大模型（阶段二汇稿专用：不传图片，仅基于阶段一缓存的版面文字进行编排）
  */
-export async function callTextLlm({ systemPrompt, userPrompt, temperature = 0.25, label = '文本生成' }) {
+export async function callTextLlm({
+  systemPrompt,
+  userPrompt,
+  temperature = 0.25,
+  label = '文本生成',
+  model = '',
+  timeoutMs = 0,
+  maxTokens = 0,
+}) {
   return invokeLlm({
     systemPrompt,
     userText: userPrompt,
     temperature,
     label,
-    modelOverride: (process.env.LLM_TEXT_MODEL || '').trim(),
+    modelOverride: String(model || '').trim() || (process.env.LLM_TEXT_MODEL || '').trim(),
+    ...(timeoutMs > 0 ? { timeoutMs } : {}),
+    ...(maxTokens > 0 ? { maxTokens } : {}),
   });
 }
 
 /**
- * 推理/强文本模型调用（用于历史知识线索梳理与跨报核验，默认使用 deepseek-v4-pro）
+ * 推理/强文本模型调用（用于历史知识线索梳理与跨报核验，默认使用 deepseek-v4-pro / auto/deepseek-v4-pro）
  */
 export async function callReasoningLlm({
   systemPrompt,
@@ -456,14 +600,7 @@ export async function callReasoningLlm({
   maxTokens = 0,
 }) {
   const cfg = resolveLlmConfig();
-  let targetModel = String(model || '').trim();
-  if (!targetModel) {
-    if (cfg.provider === 'openai' && /deepseek/i.test(cfg.baseUrl)) {
-      targetModel = (process.env.KNOWLEDGE_MODEL || process.env.LLM_TEXT_MODEL || 'deepseek-v4-pro').trim();
-    } else {
-      targetModel = (process.env.KNOWLEDGE_MODEL || process.env.LLM_TEXT_MODEL || cfg.model).trim();
-    }
-  }
+  const targetModel = String(model || '').trim() || resolveReasoningModel(cfg);
   return invokeLlm({
     systemPrompt,
     userText: userPrompt,
@@ -743,17 +880,77 @@ export async function ensureDateTranscript(date, selectedPages, options = {}) {
 
   let freshlyOcrdPages = 0;
   if (pending.length > 0) {
-    const concurrency = Math.max(1, Math.min(3, Number(options.concurrency) || 3));
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(concurrency, pending.length) }, async () => {
-      while (cursor < pending.length) {
-        const current = pending[cursor++];
-        const transcribed = await transcribeSinglePage(date, minguoDate, current);
-        pageMap.set(transcribed.key, transcribed);
-        freshlyOcrdPages += 1;
+    const requestedEngine = String(options.ocrEngine || '').trim().toLowerCase();
+    const paddleCfg = resolvePaddleOcrConfig();
+    const usePaddleOcr =
+      requestedEngine !== 'vlm' &&
+      requestedEngine !== 'llm' &&
+      paddleCfg.enabled;
+
+    let fallbackPending = pending;
+
+    if (usePaddleOcr) {
+      try {
+        const batchRes = await transcribePagesWithPaddleOcrVl(date, pending, {
+          config: paddleCfg,
+        });
+        const remaining = [];
+        for (const item of pending) {
+          const key = getPageTranscriptKey(item);
+          const rec = batchRes.results.get(key);
+          if (rec && rec.ok && typeof rec.text === 'string' && rec.text.trim().length > 0) {
+            const stat = await fs.stat(item.image_path);
+            pageMap.set(key, {
+              key,
+              paper_name: item.paper_name,
+              edition: item.edition || '第1版',
+              edition_number: Number(item.edition_number) || 1,
+              image_path: item.image_path,
+              image_size: stat.size,
+              model: batchRes.model,
+              provider: 'paddleocr-vl',
+              pipeline_version: batchRes.pipelineVersion || 'v1.8',
+              layout_path: rec.layout_path || null,
+              layout_blocks_count: Number(rec.blocks_count) || 0,
+              trimmed_blocks: Number(rec.trimmed_blocks) || 0,
+              ocr_elapsed_ms: Number(rec.elapsed_ms) || 0,
+              extracted_at: new Date().toISOString(),
+              text: rec.text.trim(),
+            });
+            freshlyOcrdPages += 1;
+          } else {
+            logger.warn(
+              `[阶段一 OCR] PaddleOCR-VL 未产出有效正文（${key}：${rec?.error || 'empty'}），回退多模态大模型识图...`
+            );
+            remaining.push(item);
+          }
+        }
+        fallbackPending = remaining;
+      } catch (err) {
+        logger.warn(
+          `[阶段一 OCR] PaddleOCR-VL 批量调用失败，自动回退多模态大模型识图：${err.message}`
+        );
+        fallbackPending = pending;
       }
-    });
-    await Promise.all(workers);
+    } else if (paddleCfg.forced) {
+      logger.warn(
+        `[阶段一 OCR] 已配置 OCR_ENGINE=${paddleCfg.mode} 但本地环境未就绪（${paddleCfg.reason}），回退多模态大模型识图。`
+      );
+    }
+
+    if (fallbackPending.length > 0) {
+      const concurrency = Math.max(1, Math.min(3, Number(options.concurrency) || 3));
+      let cursor = 0;
+      const workers = Array.from({ length: Math.min(concurrency, fallbackPending.length) }, async () => {
+        while (cursor < fallbackPending.length) {
+          const current = fallbackPending[cursor++];
+          const transcribed = await transcribeSinglePage(date, minguoDate, current);
+          pageMap.set(transcribed.key, transcribed);
+          freshlyOcrdPages += 1;
+        }
+      });
+      await Promise.all(workers);
+    }
 
     const allPages = Array.from(pageMap.values()).sort(
       (a, b) =>
@@ -843,6 +1040,7 @@ const NEWS_PARSE_SYSTEM_PROMPT = [
   '   - 2 分：细节较少的短讯或局部不清的条目；',
   '   - 1 分：只有泛泛标题或“正文模糊/仅见名目”而写不出具体事实的条目（**凡原文缺少具体行动细节的条目一律不得高于 2 分**）。',
   '5. **输出格式**：严格只输出合法 JSON 数组（16~26 条左右），其中金融商业/社会民生/广告物价类应达到约 40%；**材料确实不足时按实际可核实条目输出、不得虚构或重复**，不要输出 Markdown 说明或前后多余文字。',
+  '6. **古报 OCR 细节还原**：原始版面文字为逐块 OCR 转录，民国老式单行从右向左横排标题偶有字序倒排（如“影電星明”实为“明星電影”、“園遊南城”实为“城南遊園”），请结合上下文自然还原。',
 ].join('\n');
 
 function buildNewsParsePrompt({ date, minguoDate, sourceText }) {
@@ -1013,7 +1211,9 @@ export async function extractDateNewsItems(date, options = {}) {
     !options.forceOcr &&
     !options.forceKnowledge &&
     existing &&
-    existing.pipeline_version === 'knowledge-v2' &&
+    (existing.pipeline_version === 'knowledge-v4-archive' ||
+      existing.pipeline_version === 'knowledge-v3' ||
+      existing.pipeline_version === 'knowledge-v2') &&
     Array.isArray(existing.items) &&
     existing.items.length > 0 &&
     (!transcriptMeta?.updated_at || existing.transcript_updated_at === transcriptMeta.updated_at);
@@ -1122,7 +1322,9 @@ export async function saveDateNewsItemsSelection(date, payload = {}) {
 
   items = items.map((it, idx) => ({ ...it, order: idx }));
 
+  const { path: _ignoredExistingPath, ...restExisting } = existing;
   const updated = {
+    ...restExisting,
     date: existing.date || date,
     minguo_date: existing.minguo_date || '',
     transcript_updated_at: existing.transcript_updated_at || null,
@@ -1205,84 +1407,6 @@ function parseLocateJson(rawText) {
     });
 }
 
-const CLIP_VERIFY_SYSTEM_PROMPT = [
-  '你是民国历史报纸切片质量审查员。',
-  '你的任务是对照目标新闻的标题与首段摘要，检查当前裁剪出的局部报纸图片是否完整包含该条新闻、且未混入其他无关新闻。',
-  '只根据你在局部图中清晰看得见的文字、黑体标题、电头收尾和排版边线判断，绝对不要臆测图外内容。',
-  '只输出严格合法的 JSON，不要输出任何 Markdown 解释或多余文字。',
-].join('\n');
-
-function buildClipVerifyPrompt({ box2d, headline, summary, paperName, edition }) {
-  const [y1, x1, y2, xmax] = box2d;
-  const boxW = Math.max(1, xmax - x1);
-  const boxH = Math.max(1, y2 - y1);
-  const summaryLead = String(summary || '').trim().slice(0, 80);
-
-  return [
-    `这是一张从《${paperName}》${edition} 原图裁剪出来的局部新闻切片。`,
-    `- 目标新闻标题：${headline || '（未提供）'}`,
-    `- 首段正文参考：${summaryLead || '（未提供）'}`,
-    `- 当前切片在整版 0~1000 归一化坐标为 [ymin=${y1}, xmin=${x1}, ymax=${y2}, xmax=${xmax}]（当前切片宽约 ${boxW}‰ 整版宽、高约 ${boxH}‰ 整版高；作为刻度参考：该切片自身宽度的 1/2 约等于 ${Math.round(
-      boxW / 2
-    )}‰，1/4 约等于 ${Math.round(boxW / 4)}‰，一列竖排小字通常约 15~25‰）。`,
-    '',
-    '请严格按以下民国报纸排印规则逐边检查（只根据看得见的文字判断，不要臆测）：',
-    '1. 排印方向与边界：民国报纸为**竖排右起左行**，大字标题在本条最右侧，正文小字紧贴标题左侧；正文常以「本報…電」「…專電」等电头开头、以「…云」「…云云」「…矣」等收尾为界，上下以横栏线分隔。',
-    '2. 缺漏（missing）：',
-    '   - 如果切片左边第一列是半截字、句子在左侧边缘截断未完，或仍属于本条正文却紧挨左边缘（尚无「…云」等收尾且未见下一条标题），说明还缺 left（missing.left > 0）。',
-    '   - 如果切片右边未完整包住本条大字标题（标题被切半），说明缺 right；如果上/下边缘切掉本条标题或正文半截字，说明缺 top / bottom。',
-    '3. 混入（extra）：',
-    '   - 如果切片右边（本条标题更右侧）出现了另一条黑体标题的整列文字、花边框内其他新闻或「…云」收尾，说明混入了无关新闻（extra.right > 0）。',
-    '   - 如果切片左边越过了本条收尾并出现另一条新的黑体大字标题及其正文，说明 extra.left > 0；如果上下横栏线外包含明显属于别条的多行文字，说明 extra.top / extra.bottom > 0。',
-    '   - 仅保留 1~2 像素边框线或极窄空白不算混入。',
-    '',
-    '只输出严格合法的 JSON：',
-    '{"verdict":"complete"|"need_adjust"|"wrong_target","matched_headline":"切片上实际看到的这条新闻的繁体原标题（若能看到）","missing":{"left":0,"right":0,"top":0,"bottom":0},"extra":{"left":0,"right":0,"top":0,"bottom":0},"reason":"..."}',
-    '说明：',
-    '- missing.X 表示该侧还缺少属于本条内容的宽度/高度，占整版宽/高的千分比，范围 0~300 整数；',
-    '- extra.X 表示该侧混入了不属于本条的其他新闻宽度/高度，占整版宽/高的千分比，范围 0~300 整数；',
-    '- 若当前切片已完整且无明显混入，verdict 填 "complete" 且 missing、extra 全部填 0。',
-    '- **重要**：如果切片里根本看不到目标新闻（标题对不上，或看到的明显是另一条不同事件的新闻），必须填 "wrong_target" 并把切片上实际的标题写进 matched_headline，不要用 missing 去尝试"找回来"。',
-  ].join('\n');
-}
-
-function parseClipVerifyJson(rawText) {
-  let cleaned = String(rawText || '').trim();
-  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(cleaned);
-  if (fenceMatch) cleaned = fenceMatch[1].trim();
-
-  let parsed = null;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    const objMatch = /\{[\s\S]*\}/.exec(cleaned);
-    if (!objMatch) {
-      throw new Error('切片自检模型未返回合法 JSON 对象');
-    }
-    parsed = JSON.parse(objMatch[0]);
-  }
-
-  const verdictRaw = String(parsed?.verdict || '').trim().toLowerCase();
-  if (verdictRaw !== 'complete' && verdictRaw !== 'need_adjust' && verdictRaw !== 'wrong_target') {
-    throw new Error(`切片自检 verdict 非法：${verdictRaw || 'empty'}`);
-  }
-
-  const readSideObj = (obj) => ({
-    left: Number.isFinite(Number(obj?.left)) ? Math.max(0, Math.min(300, Math.round(Number(obj.left)))) : 0,
-    right: Number.isFinite(Number(obj?.right)) ? Math.max(0, Math.min(300, Math.round(Number(obj.right)))) : 0,
-    top: Number.isFinite(Number(obj?.top)) ? Math.max(0, Math.min(300, Math.round(Number(obj.top)))) : 0,
-    bottom: Number.isFinite(Number(obj?.bottom)) ? Math.max(0, Math.min(300, Math.round(Number(obj.bottom)))) : 0,
-  });
-
-  return {
-    verdict: verdictRaw,
-    matched_headline: String(parsed?.matched_headline || '').trim(),
-    missing: readSideObj(parsed?.missing),
-    extra: readSideObj(parsed?.extra),
-    reason: String(parsed?.reason || '').trim(),
-  };
-}
-
 function getClipVerifyCacheDir() {
   return path.resolve(process.cwd(), process.env.CLIP_VERIFY_CACHE_DIR || './.cache/clip-verify');
 }
@@ -1311,316 +1435,6 @@ async function pruneStaleCacheFiles(dirPath, maxAgeDays = 7) {
     // ignore missing dir
   }
   return removed;
-}
-
-/**
- * 裁后自检 + 迭代修正闭环：在高清局部切片上让视觉模型检查残缺/混入并修正 box_2d
- * @param {{ imagePath: string, box2d: number[], headline?: string, summary?: string, paperName?: string, edition?: string, maxIterations?: number, debugLabel?: string }} params
- */
-export async function verifyAndRefineClip({
-  imagePath,
-  box2d,
-  headline = '',
-  summary = '',
-  paperName = '',
-  edition = '第1版',
-  maxIterations = 2,
-  debugLabel = '',
-}) {
-  const initBox = normalizeBox2d(box2d);
-  let currentBox = [...initBox];
-  const roundsLimit = Math.max(0, Math.min(4, Number(maxIterations) || 0));
-  const safeLabel = sanitizeFilename(debugLabel || `${paperName}_${edition}_${Date.now()}`);
-  const verifyCacheDir = getClipVerifyCacheDir();
-  await ensureDir(verifyCacheDir);
-
-  const history = [];
-  let iterations = 0;
-  let complete = false;
-  let totalAdjustment = 0;
-  let lastVerdict = null;
-  let verified = false;
-  let mismatch = false;
-
-  for (let round = 1; round <= roundsLimit; round += 1) {
-    const oldBox = [...currentBox];
-    const tmpPath = path.join(verifyCacheDir, `${safeLabel}_r${round}.jpg`);
-    try {
-      await cropNewsClip({
-        imagePath,
-        box2d: oldBox,
-        outPath: tmpPath,
-        padX: 0,
-        padY: 0,
-      });
-
-      const imgBuf = await fs.readFile(tmpPath);
-      const prompt = buildClipVerifyPrompt({
-        box2d: oldBox,
-        headline,
-        summary,
-        paperName,
-        edition,
-      });
-
-      const { text } = await callVisionLlm({
-        systemPrompt: CLIP_VERIFY_SYSTEM_PROMPT,
-        temperature: 0.05,
-        label: `切片自检 [${safeLabel} r${round}]`,
-        cfgOverride: buildClipVerifyCfgOverride(),
-        contentParts: [
-          { type: 'text', text: prompt },
-          { type: 'image', mimeType: 'image/jpeg', base64: imgBuf.toString('base64') },
-        ],
-      });
-
-      const parsed = parseClipVerifyJson(text);
-      verified = true;
-      iterations = round;
-      lastVerdict = parsed.verdict;
-
-      if (parsed.verdict === 'wrong_target') {
-        history.push({
-          round,
-          oldBox,
-          newBox: oldBox,
-          verdict: parsed.verdict,
-          matched_headline: parsed.matched_headline,
-          missing: parsed.missing,
-          extra: parsed.extra,
-          deltas: { top: 0, left: 0, bottom: 0, right: 0 },
-          maxDelta: 0,
-          stepTotal: 0,
-          reason: parsed.reason,
-          clipPath: tmpPath,
-        });
-        logger.warn(
-          `[切片自检 ${safeLabel}] 第 ${round}/${roundsLimit} 轮: 目标不匹配，切片上实际标题=「${
-            parsed.matched_headline || '未知'
-          }」，疑似条目标题与版面原文不符；保留当前框 [${oldBox.join(',')}]，建议人工复核。reason=${
-            parsed.reason || '-'
-          }`
-        );
-        mismatch = true;
-        break;
-      }
-
-      if (parsed.verdict === 'complete') {
-        history.push({
-          round,
-          oldBox,
-          newBox: oldBox,
-          verdict: parsed.verdict,
-          missing: parsed.missing,
-          extra: parsed.extra,
-          deltas: { top: 0, left: 0, bottom: 0, right: 0 },
-          maxDelta: 0,
-          stepTotal: 0,
-          reason: parsed.reason,
-          clipPath: tmpPath,
-        });
-        logger.info(
-          `[切片自检 ${safeLabel}] 第 ${round}/${roundsLimit} 轮: verdict=complete | box=[${oldBox.join(',')}] | missing=${JSON.stringify(
-            parsed.missing
-          )} | extra=${JSON.stringify(parsed.extra)} | reason=${parsed.reason || '完整'}`
-        );
-        complete = true;
-        break;
-      }
-
-      const adj = applyClipAdjustments(oldBox, parsed.missing, parsed.extra, {
-        maxStep: 240,
-        minDelta: 12,
-        missingScale: 1.5,
-        extraScale: 1.2,
-      });
-      const nextBox = adj.box2d;
-      totalAdjustment += adj.stepTotal;
-
-      history.push({
-        round,
-        oldBox,
-        newBox: nextBox,
-        verdict: parsed.verdict,
-        missing: adj.missing,
-        extra: adj.extra,
-        deltas: adj.deltas,
-        maxDelta: adj.maxDelta,
-        stepTotal: adj.stepTotal,
-        reason: parsed.reason,
-        clipPath: tmpPath,
-      });
-
-      logger.info(
-        `[切片自检 ${safeLabel}] 第 ${round}/${roundsLimit} 轮: verdict=${parsed.verdict} | old=[${oldBox.join(
-          ','
-        )}] -> new=[${nextBox.join(',')}] | missing=${JSON.stringify(adj.missing)} | extra=${JSON.stringify(
-          adj.extra
-        )} | reason=${parsed.reason || '-'}`
-      );
-
-      currentBox = nextBox;
-      if (adj.converged) {
-        complete = true;
-        break;
-      }
-    } catch (err) {
-      logger.warn(
-        `[切片自检 ${safeLabel}] 第 ${round}/${roundsLimit} 轮失败，保留当前框 [${oldBox.join(',')}]：${err.message}`
-      );
-      history.push({
-        round,
-        oldBox,
-        newBox: oldBox,
-        error: err.message,
-        clipPath: tmpPath,
-      });
-      break;
-    }
-  }
-
-  if (roundsLimit >= 2 && iterations >= roundsLimit && !complete && lastVerdict === 'need_adjust') {
-    logger.warn(
-      `[切片自检 ${safeLabel}] 自检未收敛，建议人工复核（iterations=${iterations}, totalAdjustment=${totalAdjustment}‰, final=[${currentBox.join(
-        ','
-      )}]）`
-    );
-  }
-
-  const historySummary = history
-    .map((h) =>
-      h.error
-        ? `r${h.round}:err(${h.error})`
-        : `r${h.round}:${h.verdict}(d=${h.maxDelta},m=${h.missing.top}/${h.missing.left}/${h.missing.bottom}/${h.missing.right},e=${h.extra.top}/${h.extra.left}/${h.extra.bottom}/${h.extra.right})`
-    )
-    .join(' -> ');
-  logger.info(
-    `[切片自检摘要 ${safeLabel}] complete=${complete} | iterations=${iterations} | totalAdj=${totalAdjustment}‰ | init=[${initBox.join(
-      ','
-    )}] -> final=[${currentBox.join(',')}] | history=[${historySummary}]`
-  );
-
-  return {
-    box2d: currentBox,
-    iterations,
-    history,
-    complete,
-    totalAdjustment,
-    lastVerdict,
-    verified,
-    mismatch,
-  };
-}
-
-/**
- * 放大重定位：把粗框周边裁出来放大，再让视觉模型在这块局部里找目标新闻。
- * 整版图字小又密，模型读 0-1000 标尺容易漂到邻条；局部放大后同等注意力下判位准得多。
- * 返回 0-1000 全版坐标（已映射回整版），失败返回 null。
- */
-async function zoomRelocateClip({
-  imagePath,
-  box2d,
-  headline,
-  summary,
-  paperName = '',
-  edition = '',
-  label = '',
-  maxOutWidth = 1600,
-}) {
-  const init = normalizeBox2d(box2d);
-  const [y1, x1, y2, x2] = init;
-  const h = Math.max(30, y2 - y1);
-  const w = Math.max(30, x2 - x1);
-  const region = [
-    Math.max(0, Math.round(y1 - h * 0.55)),
-    Math.max(0, Math.round(x1 - w * 0.75)),
-    Math.min(1000, Math.round(y2 + h * 0.45)),
-    Math.min(1000, Math.round(x2 + w * 0.75)),
-  ];
-  if (region[2] - region[0] < 40 || region[3] - region[1] < 40) return null;
-
-  const safeLabel = sanitizeFilename(label || `zoom_${Date.now()}`);
-  const dir = getClipVerifyCacheDir();
-  await ensureDir(dir);
-  const cropPath = path.join(dir, `${safeLabel}_zoom.jpg`);
-  await cropNewsClip({
-    imagePath,
-    box2d: region,
-    outPath: cropPath,
-    padX: 0,
-    padY: 0,
-    maxOutWidth,
-  });
-  const gridMap = await ensureGridOverlayImages([cropPath], { maxWidth: maxOutWidth });
-  const gridPath = gridMap.get(path.resolve(cropPath)) || cropPath;
-  const buf = await fs.readFile(gridPath);
-
-  // 第一轮：只问标题锚点，先确认这块局部里到底有没有这条新闻
-  const prompt = [
-    `这张图是 ${paperName}${edition} 版面的一块局部放大图，图上叠加了红色 0~1000 标尺（横轴 x、纵轴 y，只针对这张局部图）。`,
-    `目标新闻标题：${headline}`,
-    summary ? `摘要：${summary}` : '',
-    '',
-    '请判断：这块局部里有没有这条新闻？',
-    '- 如果只有相邻的其他新闻（例如标题、正文都讲别的事），found 给 false；',
-    '- 如果找到了，给出这条新闻（标题+本条正文主体，尽量不含邻条）在本局部图里的矩形 box_local = [ymin,xmin,ymax,xmax]（0~1000），并给出图上读到的印刷标题。',
-    '',
-    '只输出 JSON：{"found":true|false,"printed_headline":"","box_local":[ymin,xmin,ymax,xmax],"why":"一句话"}',
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const { text } = await callVisionLlm({
-    systemPrompt: '你是民国报刊版面的精确定位员，只依据图上可见文字判断，严格输出 JSON。',
-    temperature: 0.05,
-    label: `放大重定位 [${label || headline}]`,
-    cfgOverride: buildClipVerifyCfgOverride(),
-    contentParts: [
-      { type: 'text', text: prompt },
-      { type: 'image', mimeType: 'image/jpeg', base64: buf.toString('base64') },
-    ],
-  });
-
-  const raw = String(text || '').replace(/```(?:json)?/gi, '').trim();
-  let parsed = null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    const m = raw.match(/\{[\s\S]*\}/);
-    if (m) {
-      try {
-        parsed = JSON.parse(m[0]);
-      } catch {
-        parsed = null;
-      }
-    }
-  }
-  if (!parsed || !parsed.found || !Array.isArray(parsed.box_local) || parsed.box_local.length !== 4) {
-    logger.info(`[放大重定位 ${label}] 局部未找到目标，放弃：${(parsed?.why || raw).slice(0, 120)}`);
-    return null;
-  }
-
-  const [ly1, lx1, ly2, lx2] = parsed.box_local.map((n) => Math.max(0, Math.min(1000, Number(n) || 0)));
-  if (ly2 - ly1 < 20 || lx2 - lx1 < 20) {
-    logger.info(`[放大重定位 ${label}] 局部框过小，放弃：[${parsed.box_local.join(',')}]`);
-    return null;
-  }
-  const ry1 = region[0];
-  const rx1 = region[1];
-  const rh = region[2] - region[0];
-  const rw = region[3] - region[1];
-  const mapped = [
-    Math.round(ry1 + (ly1 / 1000) * rh),
-    Math.round(rx1 + (lx1 / 1000) * rw),
-    Math.round(ry1 + (ly2 / 1000) * rh),
-    Math.round(rx1 + (lx2 / 1000) * rw),
-  ];
-  logger.info(
-    `[放大重定位 ${label}] 局部命中「${parsed.printed_headline || ''}」局部框=[${parsed.box_local.join(
-      ','
-    )}] → 全版框=[${mapped.join(',')}]（原框=[${init.join(',')}]）`
-  );
-  return { box2d: mapped, printedHeadline: parsed.printed_headline || '', why: parsed.why || '' };
 }
 
 function parseJsonObjectLoose(rawText) {
@@ -1960,14 +1774,212 @@ async function visualSanityCheckClip({
   return res;
 }
 
+function calcBoxIoU(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== 4 || b.length !== 4) return 0;
+  const y1 = Math.max(a[0], b[0]);
+  const x1 = Math.max(a[1], b[1]);
+  const y2 = Math.min(a[2], b[2]);
+  const x2 = Math.min(a[3], b[3]);
+  const inter = Math.max(0, y2 - y1) * Math.max(0, x2 - x1);
+  if (inter <= 0) return 0;
+  const areaA = Math.max(1, (a[2] - a[0]) * (a[3] - a[1]));
+  const areaB = Math.max(1, (b[2] - b[0]) * (b[3] - b[1]));
+  return inter / (areaA + areaB - inter);
+}
+
+/**
+ * 读取本地 PaddleOCR-VL (PP-DocLayoutV4) 阶段一产出的版面块坐标缓存
+ */
+async function loadPageOcrLayout(paperDate, paperName, edition) {
+  const layoutPath = getPageLayoutCachePath(paperDate, {
+    paper_name: paperName,
+    edition: edition || '第1版',
+  });
+  if (!(await fileExists(layoutPath))) return null;
+  try {
+    const data = await readJson(layoutPath);
+    if (!Array.isArray(data?.blocks) || data.blocks.length === 0) return null;
+    return { path: layoutPath, ...data };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 优先使用本地 OCR-layout 块坐标 + 低成本纯文本 LLM（deepseek-flash）批量定位同版多条新闻：
+ * - PP-DocLayoutV4 的 bbox_1000 格式为 [xmin, ymin, xmax, ymax]，此处统一转为 [ymin, xmin, ymax, xmax]
+ * - 干净命中（无多条粘连、几何尺寸合理、不与同页他条高度重叠）直接返回 coreBox，跳过全部视觉模型调用
+ * - 若存在多条短讯/启事粘连、超长跨栏面积过大或同页多条命中同一大块，标记 needsVisualRefine=true，
+ *   交由下游直接以该块为初框做单次局部视觉精修（仍免整版与 2x2 瓦片搜索）
+ */
+async function locateItemsViaOcrLayout({ paperDate, paperName, edition, entries }) {
+  const layout = await loadPageOcrLayout(paperDate, paperName, edition);
+  if (!layout) return null;
+
+  const ignoredLabels = new Set(['header', 'header_image', 'number', 'footer']);
+  const usableBlocks = layout.blocks.filter((b) => {
+    if (!b || !Array.isArray(b.bbox_1000) || b.bbox_1000.length !== 4) return false;
+    if (b.bbox_1000.some((n) => !Number.isFinite(Number(n)))) return false;
+    const text = String(b.text || '').trim();
+    if (!text) return false;
+    if (ignoredLabels.has(String(b.label || '').toLowerCase()) && text.length <= 24) return false;
+    return true;
+  });
+  if (usableBlocks.length === 0) return null;
+
+  const blockById = new Map();
+  const blockLines = usableBlocks.map((b) => {
+    const [bx1, by1, bx2, by2] = b.bbox_1000.map((n) => Number(n));
+    const yx = normalizeBox2d([by1, bx1, by2, bx2]);
+    blockById.set(Number(b.id), { ...b, yx });
+    const preview = String(b.text || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    return `[#${b.id} ${b.label || 'text'} yx=${yx.join(',')}] ${preview}`;
+  });
+
+  const entryLines = entries.map(
+    (e, idx) =>
+      `${idx + 1}. id="${e.item.id}" | 标题：${e.item.title}\n   摘要：${e.item.summary || '（未提供）'}`
+  );
+
+  const userPrompt = [
+    `以下是 ${paperDate} 《${paperName}》${edition} 由本地版面分析提取的 OCR 文字块（每个块带编号 #id、类型、坐标 yx=ymin,xmin,ymax,xmax 与原文片段）：`,
+    blockLines.join('\n'),
+    '',
+    '请将下列待定位新闻/启事匹配到所属的 OCR 文字块编号（block_ids）：',
+    entryLines.join('\n'),
+    '',
+    '严格匹配规则：',
+    '1. 宽松语义匹配：待定位标题和摘要是现代汉语改写或多报综合，可能含个别 OCR 形近错字；只要找到同一核心人物/事件/机构对应的报道或公告即算命中（found=true）。',
+    '2. 完整包住本条：block_ids 应包含本条新闻的**全部**大字标题块、副标题块与本条正文块，但**不要**顺带把上下/左右相邻的其他独立报道或无关广告块选进来。',
+    '3. 诚实标记粘连（关键）：如果某个选中的 block 内部把本条新闻与其他独立新闻/启事混排在同一块内（例如多个“◎”电讯或多条窄栏启事挤在同一个 vertical_text 块里），必须将 needs_visual_tighten 设为 true；若选中的块只包含本条内容（无无关条混入），设为 false。',
+    '4. 如果本页确实找不到对应报道，found 填 false、block_ids 填 []。',
+    '',
+    '只输出严格合法 JSON 数组：',
+    '[{"id":"item_01","found":true,"printed_headline":"原报繁体主标题","block_ids":[10,11],"needs_visual_tighten":false,"reason":"一句话说明"}]',
+  ].join('\n');
+
+  let rawText = '';
+  try {
+    const res = await callTextLlm({
+      systemPrompt: '你是民国报纸版面文字块精确匹配员，严格根据提供的 OCR 块文本与坐标返回合法 JSON 数组。',
+      userPrompt,
+      temperature: 0.05,
+      label: `OCR版面块匹配 [${paperDate} 《${paperName}》${edition}]`,
+    });
+    rawText = res.text;
+  } catch (err) {
+    logger.warn(`[OCR-layout 定位] ${paperDate} 《${paperName}》${edition} 纯文本匹配失败，将回退视觉定位：${err.message}`);
+    return null;
+  }
+
+  let cleaned = String(rawText || '').trim();
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(cleaned);
+  if (fenceMatch) cleaned = fenceMatch[1].trim();
+  let parsed = [];
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const arrMatch = /\[[\s\S]*\]/.exec(cleaned);
+    if (arrMatch) {
+      try {
+        parsed = JSON.parse(arrMatch[0]);
+      } catch {
+        parsed = [];
+      }
+    }
+  }
+  const rows = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : [];
+
+  const resultMap = new Map();
+  const maxCleanArea = Number(process.env.NEWS_CLIP_LAYOUT_MAX_CLEAN_AREA) || 0.35;
+
+  for (const row of rows) {
+    if (!row?.id) continue;
+    const id = String(row.id).trim();
+    const rawIds = Array.isArray(row.block_ids)
+      ? [...new Set(row.block_ids.map((n) => Number(n)).filter((n) => Number.isFinite(n)))]
+      : [];
+    const matchedBlocks = rawIds.map((bid) => blockById.get(bid)).filter(Boolean);
+    if (row.found === false || matchedBlocks.length === 0) {
+      resultMap.set(id, { found: false, reason: String(row.reason || 'not_found').trim() });
+      continue;
+    }
+
+    const unionBox = normalizeBox2d([
+      Math.min(...matchedBlocks.map((b) => b.yx[0])),
+      Math.min(...matchedBlocks.map((b) => b.yx[1])),
+      Math.max(...matchedBlocks.map((b) => b.yx[2])),
+      Math.max(...matchedBlocks.map((b) => b.yx[3])),
+    ]);
+    const h = unionBox[2] - unionBox[0];
+    const w = unionBox[3] - unionBox[1];
+    const unionArea = Math.max(1, h * w);
+    const areaRatio = unionArea / 1_000_000;
+    const blockAreaSum = matchedBlocks.reduce(
+      (sum, b) => sum + Math.max(1, (b.yx[2] - b.yx[0]) * (b.yx[3] - b.yx[1])),
+      0
+    );
+    const sparsityRatio = unionArea / Math.max(1, blockAreaSum);
+
+    const refineReasons = [];
+    if (row.needs_visual_tighten) refineReasons.push('block_merged_with_others');
+    if (areaRatio > maxCleanArea || (w > 650 && h > 550)) {
+      refineReasons.push(`oversized_area(${(areaRatio * 100).toFixed(0)}%)`);
+    }
+    if (h < 22 || w < 18) refineReasons.push(`too_small(${w}x${h})`);
+    if (matchedBlocks.length > 1 && sparsityRatio > 2.2 && areaRatio > 0.12) {
+      refineReasons.push(`disjoint_blocks(sparsity=${sparsityRatio.toFixed(1)})`);
+    }
+
+    resultMap.set(id, {
+      found: true,
+      coreBox: unionBox,
+      printedHeadline: String(row.printed_headline || '').trim(),
+      blockIds: matchedBlocks.map((b) => Number(b.id)),
+      needsVisualRefine: refineReasons.length > 0,
+      refineReason: refineReasons.join(', '),
+      reason: String(row.reason || '').trim(),
+    });
+  }
+
+  // 同版互检：若两条不同条目落入同一大块（IoU > 0.65），强制两者均走局部视觉收紧切分
+  const hitEntries = Array.from(resultMap.entries()).filter(([, v]) => v.found && v.coreBox);
+  for (let i = 0; i < hitEntries.length; i += 1) {
+    for (let j = i + 1; j < hitEntries.length; j += 1) {
+      const [idA, a] = hitEntries[i];
+      const [idB, b] = hitEntries[j];
+      const iou = calcBoxIoU(a.coreBox, b.coreBox);
+      if (iou > 0.65) {
+        a.needsVisualRefine = true;
+        b.needsVisualRefine = true;
+        a.refineReason = [a.refineReason, `overlap_with_${idB}(${iou.toFixed(2)})`].filter(Boolean).join(', ');
+        b.refineReason = [b.refineReason, `overlap_with_${idA}(${iou.toFixed(2)})`].filter(Boolean).join(', ');
+      }
+    }
+  }
+
+  const cleanCount = hitEntries.filter(([, v]) => !v.needsVisualRefine).length;
+  const tightenCount = hitEntries.filter(([, v]) => v.needsVisualRefine).length;
+  logger.info(
+    `[OCR-layout 定位] ${paperDate} 《${paperName}》${edition}：共 ${entries.length} 条 -> 干净命中 ${cleanCount} 条（零视觉调用），需局部精修 ${tightenCount} 条，未命中 ${
+      entries.length - hitEntries.length
+    } 条`
+  );
+
+  return resultMap;
+}
+
 /**
  * 阶段 2.5：为已拆条的新闻条目在原报版面图上定位坐标并裁剪独立区块截图（output/clips/<date>/）
- * 新版架构：
- * 1) 强视觉模型（优先 CLIP_LOCATE_* / CLIP_VERIFY_*）2200px 全版高清定位
+ * v3 架构（零 AI Studio 消耗优先）：
+ * 0) 优先基于本地 PaddleOCR-VL (PP-DocLayoutV4) 阶段一产出的 ocr-layout 坐标 + 纯文本 LLM 块匹配；
+ *    干净命中直接进居中安全裁切，跳过整版视觉、2×2 瓦片、上下文精修与双框终审；
+ *    粘连块/超大跨栏块直接拿块坐标做局部上下文精修（免整版与 2×2 瓦片）。
+ * 1) 无 ocr-layout 缓存或纯文本未命中条目，回退视觉模型 2200px 全版高清定位
  * 2) 高清上下文画框精修（Visual-In-Context Refinement，含超长报道边界续追）
  * 3) 漏检或错位自动触发 2×2 高清重叠瓦片全版并发搜寻（确实不在本版则诚实跳过，不切假图）
  * 4) 居中覆盖安全裁切（computeCenteredCoverageBox：完整覆盖、宁大勿缺、新闻主体居中）
- * 5) 双框所见即所得视觉终审（FINAL_CROP 绿框 + CORE 蓝框）
+ * 5) 双框所见即所得视觉终审（FINAL_CROP 绿框 + CORE 蓝框，仅对走视觉定位/精修的条目执行）
  * @param {string} date
  * @param {{ force?: boolean, onlySelected?: boolean, itemIds?: string[], concurrency?: number }} options
  */
@@ -1982,12 +1994,27 @@ export async function locateDateNewsClips(date, options = {}) {
   if (!(await fileExists(metaPath))) {
     throw new Error(`未找到 ${date} 的元数据文件（${metaPath}）。`);
   }
-  const meta = await readJson(metaPath);
-  const pageImageMap = new Map();
-  for (const p of meta.papers || []) {
-    if (!p?.paper_name || !p?.image_path) continue;
-    pageImageMap.set(`${p.paper_name}::${p.edition || '第1版'}`, p.image_path);
+  const pageImageMapByDate = new Map();
+  async function loadPageImageMapForDate(paperDate) {
+    const keyDate = /^\d{4}-\d{2}-\d{2}$/.test(String(paperDate || '')) ? paperDate : date;
+    if (pageImageMapByDate.has(keyDate)) return pageImageMapByDate.get(keyDate);
+    const map = new Map();
+    const pMetaPath = path.join(outputDir, `${keyDate}_meta.json`);
+    if (await fileExists(pMetaPath)) {
+      try {
+        const pMeta = await readJson(pMetaPath);
+        for (const p of pMeta.papers || []) {
+          if (!p?.paper_name || !p?.image_path) continue;
+          map.set(`${p.paper_name}::${p.edition || '第1版'}`, p.image_path);
+        }
+      } catch {
+        // ignore invalid meta
+      }
+    }
+    pageImageMapByDate.set(keyDate, map);
+    return map;
   }
+  await loadPageImageMapForDate(date);
 
   const clipsDir = path.join(outputDir, 'clips', date);
   const onlySelected = Boolean(options.onlySelected);
@@ -2008,8 +2035,10 @@ export async function locateDateNewsClips(date, options = {}) {
     if (onlyItemIds && !onlyItemIds.has(String(item.id))) continue;
     for (let sIdx = 0; sIdx < item.sources.length; sIdx += 1) {
       const src = item.sources[sIdx];
-      const pageKey = `${src.paper_name}::${src.edition || '第1版'}`;
-      const imagePath = pageImageMap.get(pageKey);
+      const paperDate = /^\d{4}-\d{2}-\d{2}$/.test(String(src?.paper_date || '')) ? src.paper_date : date;
+      const edition = src.edition || '第1版';
+      const datePageMap = await loadPageImageMapForDate(paperDate);
+      const imagePath = datePageMap.get(`${src.paper_name}::${edition}`);
       if (!imagePath || !(await fileExists(imagePath))) continue;
 
       if (!force && src.clip_file && (await fileExists(path.join(clipsDir, src.clip_file)))) {
@@ -2017,10 +2046,12 @@ export async function locateDateNewsClips(date, options = {}) {
         continue;
       }
 
+      const pageKey = `${paperDate}::${src.paper_name}::${edition}`;
       if (!pageGroups.has(pageKey)) {
         pageGroups.set(pageKey, {
+          paperDate,
           paperName: src.paper_name,
-          edition: src.edition || '第1版',
+          edition,
           imagePath,
           entries: [],
         });
@@ -2033,18 +2064,17 @@ export async function locateDateNewsClips(date, options = {}) {
     return { date, locatedCount: 0, skippedCount, itemsData: existing };
   }
 
-  const gridMap = await ensureGridOverlayImages(
-    Array.from(pageGroups.values()).map((g) => g.imagePath),
-    { maxWidth: Number(process.env.GRID_VISION_MAX_WIDTH) || 2200 }
-  );
-
   const verifyCacheDir = getClipVerifyCacheDir();
   await ensureDir(verifyCacheDir);
   const locateCfgOverride = buildClipLocateCfgOverride();
-  const verifyCfgOverride = buildClipVerifyCfgOverride() || locateCfgOverride;
+  const refineCfgOverride = buildClipRefineCfgOverride() || locateCfgOverride;
+  const sanityCfgOverride = buildClipSanityCfgOverride() || refineCfgOverride;
   const reasoningEffort = getClipReasoningEffort();
   const verifyEnabled = process.env.NEWS_CLIP_VERIFY !== '0';
   const tileFallbackEnabled = process.env.NEWS_CLIP_TILE_FALLBACK !== '0';
+  const layoutFirstEnabled = process.env.NEWS_CLIP_LAYOUT_FIRST !== '0';
+  const skipSanityForCleanLayout = process.env.NEWS_CLIP_LAYOUT_SKIP_SANITY !== '0';
+  const gridMaxWidth = Number(process.env.GRID_VISION_MAX_WIDTH) || 2200;
 
   const groups = Array.from(pageGroups.values());
   const pageConcurrency = Math.max(1, Math.min(4, Number(options.concurrency) || 3));
@@ -2057,41 +2087,64 @@ export async function locateDateNewsClips(date, options = {}) {
     while (cursor < groups.length) {
       const group = groups[cursor++];
       const absImage = path.resolve(group.imagePath);
-      const gridPath = gridMap.get(absImage);
-      if (!gridPath) continue;
-
       const enhanced = await ensureEnhancedScan(group.imagePath);
       const dims = await getImageDimensions(enhanced.path);
-      const gridB64 = (await fs.readFile(gridPath)).toString('base64');
-      const prompt = buildLocatePageItemsPrompt({
-        date,
-        paperName: group.paperName,
-        edition: group.edition,
-        entries: group.entries,
+
+      // Stage 0: 优先使用本地 OCR-layout 块坐标 + 纯文本匹配（零视觉模型消耗）
+      let layoutHits = null;
+      if (layoutFirstEnabled) {
+        layoutHits = await locateItemsViaOcrLayout({
+          paperDate: group.paperDate || date,
+          paperName: group.paperName,
+          edition: group.edition,
+          entries: group.entries,
+        });
+      }
+
+      const fallbackEntries = group.entries.filter((e) => {
+        const hit = layoutHits?.get(e.item.id);
+        return !(hit?.found && Array.isArray(hit.coreBox) && hit.coreBox.length === 4);
       });
 
-      logger.info(
-        `[阶段 2.5 定位裁剪] 正在定位 ${date} 《${group.paperName}》${group.edition} 上的 ${group.entries.length} 条新闻块（模型=${
-          locateCfgOverride?.model || process.env.LLM_MODEL || 'default'
-        }）...`
-      );
-
+      // 仅对无 layout 缓存或纯文本未命中的条目生成 2200px 红网格并跑 Stage 1 整版视觉定位
       let located = [];
-      try {
-        const { text } = await callVisionLlm({
-          systemPrompt: '你是精确的民国报刊坐标标定员，请严格对照图中红色 x/y 刻度读数，只输出合法 JSON 数组。',
-          temperature: 0.05,
-          label: `版块定位 [${date} 《${group.paperName}》${group.edition}]`,
-          cfgOverride: locateCfgOverride,
-          reasoningEffort,
-          contentParts: [
-            { type: 'text', text: prompt },
-            { type: 'image', mimeType: 'image/jpeg', base64: gridB64 },
-          ],
-        });
-        located = parseLocateJson(text);
-      } catch (err) {
-        logger.warn(`[阶段 2.5 定位裁剪] ${date} 《${group.paperName}》${group.edition} 整版定位失败：${err.message}`);
+      if (fallbackEntries.length > 0) {
+        const gridMap = await ensureGridOverlayImages([group.imagePath], { maxWidth: gridMaxWidth });
+        const gridPath = gridMap.get(absImage);
+        if (gridPath) {
+          const gridB64 = (await fs.readFile(gridPath)).toString('base64');
+          const prompt = buildLocatePageItemsPrompt({
+            date: group.paperDate || date,
+            paperName: group.paperName,
+            edition: group.edition,
+            entries: fallbackEntries,
+          });
+
+          logger.info(
+            `[阶段 2.5 定位裁剪] 正在视觉定位 ${group.paperDate || date} 《${group.paperName}》${group.edition} 上的 ${fallbackEntries.length} 条新闻块（模型=${
+              locateCfgOverride?.model || process.env.LLM_MODEL || 'default'
+            }）...`
+          );
+
+          try {
+            const { text } = await callVisionLlm({
+              systemPrompt: '你是精确的民国报刊坐标标定员，请严格对照图中红色 x/y 刻度读数，只输出合法 JSON 数组。',
+              temperature: 0.05,
+              label: `版块定位 [${group.paperDate || date} 《${group.paperName}》${group.edition}]`,
+              cfgOverride: locateCfgOverride,
+              reasoningEffort,
+              contentParts: [
+                { type: 'text', text: prompt },
+                { type: 'image', mimeType: 'image/jpeg', base64: gridB64 },
+              ],
+            });
+            located = parseLocateJson(text);
+          } catch (err) {
+            logger.warn(
+              `[阶段 2.5 定位裁剪] ${group.paperDate || date} 《${group.paperName}》${group.edition} 整版定位失败：${err.message}`
+            );
+          }
+        }
       }
       const byId = new Map(located.map((r) => [r.id, r]));
 
@@ -2100,13 +2153,28 @@ export async function locateDateNewsClips(date, options = {}) {
         while (entryCursor < group.entries.length) {
           const entry = group.entries[entryCursor++];
           const debugLabel = `${date}_${entry.item.id}_${entry.sourceIdx}`;
+          const layoutHit = layoutHits?.get(entry.item.id) || null;
           const loc = byId.get(entry.item.id);
           let coreBox = null;
-          let printedHeadline = loc?.printed_headline || loc?.matched_headline || '';
+          let printedHeadline = layoutHit?.printedHeadline || loc?.printed_headline || loc?.matched_headline || '';
           let usedTile = false;
+          let usedLayoutClean = false;
+          let usedLayoutRefined = false;
           let notFoundReason = '';
 
-          if (loc?.found && Array.isArray(loc.box_2d) && loc.box_2d.length === 4) {
+          if (layoutHit?.found && Array.isArray(layoutHit.coreBox) && layoutHit.coreBox.length === 4) {
+            coreBox = layoutHit.coreBox;
+            if (!layoutHit.needsVisualRefine) {
+              usedLayoutClean = true;
+            } else {
+              usedLayoutRefined = true;
+              logger.info(
+                `[OCR-layout 局部精修] ${debugLabel} 命中块 ${JSON.stringify(layoutHit.blockIds)}，因 ${
+                  layoutHit.refineReason || 'needs_tighten'
+                } 转交局部视觉收紧（模型=${refineCfgOverride?.model || 'default'}）`
+              );
+            }
+          } else if (loc?.found && Array.isArray(loc.box_2d) && loc.box_2d.length === 4) {
             const peerBoxes = located
               .filter((r) => r.id !== entry.item.id && r.found && Array.isArray(r.box_2d))
               .map((r) => r.box_2d);
@@ -2122,7 +2190,7 @@ export async function locateDateNewsClips(date, options = {}) {
               edition: group.edition,
               cacheDir: verifyCacheDir,
               label: debugLabel,
-              cfgOverride: verifyCfgOverride,
+              cfgOverride: refineCfgOverride,
               reasoningEffort,
             });
             if (hit) {
@@ -2134,8 +2202,8 @@ export async function locateDateNewsClips(date, options = {}) {
             }
           }
 
-          // Stage 2: 可视化上下文画框精修（含超长报道边界续追）
-          if (verifyEnabled && coreBox) {
+          // Stage 2: 可视化上下文画框精修（干净 OCR-layout 命中直接跳过）
+          if (verifyEnabled && coreBox && !usedLayoutClean) {
             try {
               let refineRes = await refineClipInContext({
                 enhancedPath: enhanced.path,
@@ -2145,7 +2213,7 @@ export async function locateDateNewsClips(date, options = {}) {
                 edition: group.edition,
                 cacheDir: verifyCacheDir,
                 label: debugLabel,
-                cfgOverride: verifyCfgOverride,
+                cfgOverride: refineCfgOverride,
                 reasoningEffort,
                 roundTag: 'r1',
               });
@@ -2159,7 +2227,7 @@ export async function locateDateNewsClips(date, options = {}) {
                   edition: group.edition,
                   cacheDir: verifyCacheDir,
                   label: debugLabel,
-                  cfgOverride: verifyCfgOverride,
+                  cfgOverride: refineCfgOverride,
                   reasoningEffort,
                 });
                 if (hit) {
@@ -2174,7 +2242,7 @@ export async function locateDateNewsClips(date, options = {}) {
                     edition: group.edition,
                     cacheDir: verifyCacheDir,
                     label: debugLabel,
-                    cfgOverride: verifyCfgOverride,
+                    cfgOverride: refineCfgOverride,
                     reasoningEffort,
                     roundTag: 'r2_tile',
                   });
@@ -2222,9 +2290,9 @@ export async function locateDateNewsClips(date, options = {}) {
             imgHeight: dims.height,
           });
 
-          // Stage 4: 双框所见即所得视觉终审
+          // Stage 4: 双框所见即所得视觉终审（干净 OCR-layout 命中默认跳过）
           let sanity = null;
-          if (verifyEnabled) {
+          if (verifyEnabled && !(usedLayoutClean && skipSanityForCleanLayout)) {
             try {
               sanity = await visualSanityCheckClip({
                 enhancedPath: enhanced.path,
@@ -2235,7 +2303,7 @@ export async function locateDateNewsClips(date, options = {}) {
                 edition: group.edition,
                 cacheDir: verifyCacheDir,
                 label: debugLabel,
-                cfgOverride: verifyCfgOverride,
+                cfgOverride: sanityCfgOverride,
                 reasoningEffort,
               });
 
@@ -2247,7 +2315,7 @@ export async function locateDateNewsClips(date, options = {}) {
                   edition: group.edition,
                   cacheDir: verifyCacheDir,
                   label: `${debugLabel}_rescue`,
-                  cfgOverride: verifyCfgOverride,
+                  cfgOverride: refineCfgOverride,
                   reasoningEffort,
                 });
                 if (hit) {
@@ -2260,7 +2328,7 @@ export async function locateDateNewsClips(date, options = {}) {
                     edition: group.edition,
                     cacheDir: verifyCacheDir,
                     label: `${debugLabel}_rescue`,
-                    cfgOverride: verifyCfgOverride,
+                    cfgOverride: refineCfgOverride,
                     reasoningEffort,
                     roundTag: 'r3_rescue',
                   });
@@ -2280,7 +2348,7 @@ export async function locateDateNewsClips(date, options = {}) {
                       edition: group.edition,
                       cacheDir: verifyCacheDir,
                       label: `${debugLabel}_rescue`,
-                      cfgOverride: verifyCfgOverride,
+                      cfgOverride: sanityCfgOverride,
                       reasoningEffort,
                     });
                   }
@@ -2316,17 +2384,26 @@ export async function locateDateNewsClips(date, options = {}) {
             entry.source.core_box = coreBox;
             entry.source.core_in_clip = framing.coreInClip;
             if (printedHeadline) entry.source.printed_headline = printedHeadline;
+            if (layoutHit?.blockIds?.length) {
+              entry.source.layout_block_ids = layoutHit.blockIds;
+            }
             entry.source.clip_file = clipFile;
             entry.source.clip_url = `/clips/${date}/${clipFile}`;
             entry.source.clip_status = 'ok';
-            entry.source.clip_verified = Boolean(sanity?.pass);
-            entry.source.clip_method = usedTile ? 'v2_tiled_centered' : 'v2_context_centered';
+            entry.source.clip_verified = usedLayoutClean && skipSanityForCleanLayout ? true : Boolean(sanity?.pass);
+            entry.source.clip_method = usedTile
+              ? 'v2_tiled_centered'
+              : usedLayoutClean
+                ? 'v3_ocr_layout'
+                : usedLayoutRefined
+                  ? 'v3_layout_refined'
+                  : 'v2_context_centered';
             delete entry.source.clip_note;
             locatedCount += 1;
             logger.info(
-              `[裁剪完成 ${debugLabel}] core=[${coreBox.join(',')}] frame=[${cropped.box2d.join(',')}] centerOffset=(${
+              `[裁剪完成 ${debugLabel}] method=${entry.source.clip_method} core=[${coreBox.join(',')}] frame=[${cropped.box2d.join(',')}] centerOffset=(${
                 framing.centerOffset.x
-              },${framing.centerOffset.y})‰ verified=${Boolean(sanity?.pass)}`
+              },${framing.centerOffset.y})‰ verified=${entry.source.clip_verified}`
             );
           } catch (err) {
             logger.warn(`裁剪 ${entry.item.id} (${group.paperName}${group.edition}) 失败：${err.message}`);
@@ -2341,28 +2418,20 @@ export async function locateDateNewsClips(date, options = {}) {
   await Promise.all(workers);
 
   // 同版不同条目 box_2d 重叠度自检（防止两张卡片误切同一区域）
-  const boxIoU = (a, b) => {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== 4 || b.length !== 4) return 0;
-    const y1 = Math.max(a[0], b[0]);
-    const x1 = Math.max(a[1], b[1]);
-    const y2 = Math.min(a[2], b[2]);
-    const x2 = Math.min(a[3], b[3]);
-    const inter = Math.max(0, y2 - y1) * Math.max(0, x2 - x1);
-    if (inter <= 0) return 0;
-    const areaA = Math.max(1, (a[2] - a[0]) * (a[3] - a[1]));
-    const areaB = Math.max(1, (b[2] - b[0]) * (b[3] - b[1]));
-    return inter / (areaA + areaB - inter);
-  };
   const selectedForCheck = items.filter((it) => !onlySelected || it.selected);
   for (let i = 0; i < selectedForCheck.length; i += 1) {
     for (let j = i + 1; j < selectedForCheck.length; j += 1) {
       for (const sa of selectedForCheck[i].sources || []) {
         for (const sb of selectedForCheck[j].sources || []) {
-          if (sa.paper_name === sb.paper_name && (sa.edition || '') === (sb.edition || '')) {
-            const iou = boxIoU(sa.core_box || sa.box_2d, sb.core_box || sb.box_2d);
+          if (
+            (sa.paper_date || date) === (sb.paper_date || date) &&
+            sa.paper_name === sb.paper_name &&
+            (sa.edition || '') === (sb.edition || '')
+          ) {
+            const iou = calcBoxIoU(sa.core_box || sa.box_2d, sb.core_box || sb.box_2d);
             if (iou > 0.65) {
               logger.warn(
-                `[切片重叠告警] ${date} 《${sa.paper_name}》${sa.edition || ''} 条目「${selectedForCheck[i].title}」与「${selectedForCheck[j].title}」主体区域高度重叠 (IoU=${iou.toFixed(2)})`
+                `[切片重叠告警] ${sa.paper_date || date} 《${sa.paper_name}》${sa.edition || ''} 条目「${selectedForCheck[i].title}」与「${selectedForCheck[j].title}」主体区域高度重叠 (IoU=${iou.toFixed(2)})`
               );
             }
           }
@@ -2371,7 +2440,9 @@ export async function locateDateNewsClips(date, options = {}) {
     }
   }
 
+  const { path: _ignoredExistingPath, ...restExisting } = existing;
   const updated = {
+    ...restExisting,
     date: existing.date || date,
     minguo_date: existing.minguo_date || '',
     transcript_updated_at: existing.transcript_updated_at || null,
@@ -2399,14 +2470,342 @@ export async function locateDateNewsClips(date, options = {}) {
   };
 }
 
-function formatSelectedItemsForDigest(items) {
+/**
+ * 按需定位并裁剪任意版面上的广告/原文/冷知识切片（供小红书民生帖等模块直接从版面文字.json 挖出的条目使用）
+ * 复用 2200px 整版定位 + 2x2 瓦片兜底 + 上下文精修 + 双框终审管线，优先输出紧致干净的剪报块。
+ * @param {string} date
+ * @param {Array<{ id: string, paper_name: string, edition?: string, title: string, summary?: string }>} targets
+ * @param {{ force?: boolean, outPrefix?: string, padRatio?: number }} options
+ */
+export async function locateAdHocPageClips(date, targets = [], options = {}) {
+  const list = Array.isArray(targets) ? targets.filter((t) => t?.id && t?.paper_name && t?.title) : [];
+  const results = new Map();
+  if (list.length === 0) return results;
+
+  const outputDir = getOutputDir();
+  const metaPath = path.join(outputDir, `${date}_meta.json`);
+  const pageImageMap = new Map();
+  if (await fileExists(metaPath)) {
+    const meta = await readJson(metaPath).catch(() => null);
+    for (const p of meta?.papers || []) {
+      if (!p?.paper_name || !p?.image_path) continue;
+      pageImageMap.set(`${p.paper_name}::${p.edition || '第1版'}`, p.image_path);
+    }
+  }
+
+  const resolvePageImage = async (paperName, edition) => {
+    const ed = edition || '第1版';
+    const fromMeta = pageImageMap.get(`${paperName}::${ed}`);
+    if (fromMeta && (await fileExists(fromMeta))) return fromMeta;
+    const direct = path.join(outputDir, `${date}_${paperName}_${ed}.jpg`);
+    if (await fileExists(direct)) return direct;
+    return null;
+  };
+
+  const clipsDir = path.join(outputDir, 'clips', date);
+  await ensureDir(clipsDir);
+  const outPrefix = sanitizeFilename(options.outPrefix || 'livelihood');
+  const force = Boolean(options.force);
+  const padRatio = Number.isFinite(Number(options.padRatio)) ? Number(options.padRatio) : 0.06;
+
+  const pageGroups = new Map();
+  for (const target of list) {
+    const safeId = sanitizeFilename(target.id);
+    const clipFile = `${outPrefix}_${safeId}.jpg`;
+    const outPath = path.join(clipsDir, clipFile);
+    const edition = target.edition || '第1版';
+    const imagePath = await resolvePageImage(target.paper_name, edition);
+    if (!imagePath) {
+      results.set(target.id, {
+        id: target.id,
+        found: false,
+        paper_name: target.paper_name,
+        edition,
+        reason: '未找到对应版面原图',
+      });
+      continue;
+    }
+
+    if (!force && (await fileExists(outPath))) {
+      const dims = await getImageDimensions(outPath).catch(() => ({ width: 0, height: 0 }));
+      results.set(target.id, {
+        id: target.id,
+        found: true,
+        cached: true,
+        paper_name: target.paper_name,
+        edition,
+        clipFile,
+        clipPath: outPath,
+        width: dims.width,
+        height: dims.height,
+      });
+      continue;
+    }
+
+    const pageKey = `${target.paper_name}::${edition}`;
+    if (!pageGroups.has(pageKey)) {
+      pageGroups.set(pageKey, {
+        paperName: target.paper_name,
+        edition,
+        imagePath,
+        entries: [],
+      });
+    }
+    pageGroups.get(pageKey).entries.push({
+      target,
+      item: {
+        id: target.id,
+        title: target.title,
+        summary: target.summary || target.title,
+      },
+      clipFile,
+      outPath,
+    });
+  }
+
+  if (pageGroups.size === 0) return results;
+
+  const verifyCacheDir = getClipVerifyCacheDir();
+  await ensureDir(verifyCacheDir);
+  const locateCfgOverride = buildClipLocateCfgOverride();
+  const refineCfgOverride = buildClipRefineCfgOverride() || locateCfgOverride;
+  const reasoningEffort = getClipReasoningEffort();
+  const verifyEnabled = process.env.NEWS_CLIP_VERIFY !== '0';
+  const tileFallbackEnabled = process.env.NEWS_CLIP_TILE_FALLBACK !== '0';
+  const layoutFirstEnabled = process.env.NEWS_CLIP_LAYOUT_FIRST !== '0';
+  const gridMaxWidth = Number(process.env.GRID_VISION_MAX_WIDTH) || 2200;
+
+  for (const group of pageGroups.values()) {
+    const absImage = path.resolve(group.imagePath);
+    const enhanced = await ensureEnhancedScan(group.imagePath);
+
+    let layoutHits = null;
+    if (layoutFirstEnabled) {
+      layoutHits = await locateItemsViaOcrLayout({
+        paperDate: date,
+        paperName: group.paperName,
+        edition: group.edition,
+        entries: group.entries,
+      });
+    }
+
+    const fallbackEntries = group.entries.filter((e) => {
+      const hit = layoutHits?.get(e.item.id);
+      return !(hit?.found && Array.isArray(hit.coreBox) && hit.coreBox.length === 4);
+    });
+
+    let located = [];
+    if (fallbackEntries.length > 0) {
+      const gridMap = await ensureGridOverlayImages([group.imagePath], { maxWidth: gridMaxWidth });
+      const gridPath = gridMap.get(absImage);
+      if (gridPath) {
+        const gridB64 = (await fs.readFile(gridPath)).toString('base64');
+        const prompt = buildLocatePageItemsPrompt({
+          date,
+          paperName: group.paperName,
+          edition: group.edition,
+          entries: fallbackEntries,
+        });
+
+        logger.info(
+          `[按需剪报定位] 正在视觉定位 ${date} 《${group.paperName}》${group.edition} 上的 ${fallbackEntries.length} 个目标（模型=${
+            locateCfgOverride?.model || process.env.LLM_MODEL || 'default'
+          }）...`
+        );
+
+        try {
+          const { text } = await callVisionLlm({
+            systemPrompt: '你是精确的民国报刊坐标标定员，请严格对照图中红色 x/y 刻度读数，只输出合法 JSON 数组。',
+            temperature: 0.05,
+            label: `按需剪报定位 [${date} 《${group.paperName}》${group.edition}]`,
+            cfgOverride: locateCfgOverride,
+            reasoningEffort,
+            contentParts: [
+              { type: 'text', text: prompt },
+              { type: 'image', mimeType: 'image/jpeg', base64: gridB64 },
+            ],
+          });
+          located = parseLocateJson(text);
+        } catch (err) {
+          logger.warn(`[按需剪报定位] ${date} 《${group.paperName}》${group.edition} 整版定位失败：${err.message}`);
+        }
+      }
+    }
+    const byId = new Map(located.map((r) => [r.id, r]));
+
+    for (const entry of group.entries) {
+      const debugLabel = `${date}_${outPrefix}_${sanitizeFilename(entry.target.id)}`;
+      const layoutHit = layoutHits?.get(entry.item.id) || null;
+      const loc = byId.get(entry.item.id);
+      let coreBox = null;
+      let printedHeadline = layoutHit?.printedHeadline || loc?.printed_headline || loc?.matched_headline || '';
+      let usedTile = false;
+      let usedLayoutClean = false;
+
+      if (layoutHit?.found && Array.isArray(layoutHit.coreBox) && layoutHit.coreBox.length === 4) {
+        coreBox = layoutHit.coreBox;
+        if (!layoutHit.needsVisualRefine) {
+          usedLayoutClean = true;
+        } else {
+          logger.info(
+            `[按需剪报 OCR-layout 精修] ${debugLabel} 命中块 ${JSON.stringify(layoutHit.blockIds)}，因 ${
+              layoutHit.refineReason || 'needs_tighten'
+            } 转交局部视觉收紧`
+          );
+        }
+      } else if (loc?.found && Array.isArray(loc.box_2d) && loc.box_2d.length === 4) {
+        coreBox = normalizeBox2d(loc.box_2d);
+      }
+
+      if (!coreBox && tileFallbackEnabled) {
+        const hit = await tiledSearchNewsClip({
+          enhancedPath: enhanced.path,
+          item: entry.item,
+          paperName: group.paperName,
+          edition: group.edition,
+          cacheDir: verifyCacheDir,
+          label: debugLabel,
+          cfgOverride: refineCfgOverride,
+          reasoningEffort,
+        });
+        if (hit) {
+          coreBox = hit.coreBox;
+          if (hit.printedHeadline) printedHeadline = hit.printedHeadline;
+          usedTile = true;
+        }
+      }
+
+      if (verifyEnabled && coreBox && !usedLayoutClean) {
+        try {
+          let refineRes = await refineClipInContext({
+            enhancedPath: enhanced.path,
+            initBox: coreBox,
+            item: entry.item,
+            paperName: group.paperName,
+            edition: group.edition,
+            cacheDir: verifyCacheDir,
+            label: debugLabel,
+            cfgOverride: refineCfgOverride,
+            reasoningEffort,
+            roundTag: 'r1',
+          });
+          if (!refineRes.found && !usedTile && tileFallbackEnabled) {
+            const hit = await tiledSearchNewsClip({
+              enhancedPath: enhanced.path,
+              item: entry.item,
+              paperName: group.paperName,
+              edition: group.edition,
+              cacheDir: verifyCacheDir,
+              label: debugLabel,
+              cfgOverride: refineCfgOverride,
+              reasoningEffort,
+            });
+            if (hit) {
+              usedTile = true;
+              coreBox = hit.coreBox;
+              if (hit.printedHeadline) printedHeadline = hit.printedHeadline;
+              refineRes = await refineClipInContext({
+                enhancedPath: enhanced.path,
+                initBox: coreBox,
+                item: entry.item,
+                paperName: group.paperName,
+                edition: group.edition,
+                cacheDir: verifyCacheDir,
+                label: debugLabel,
+                cfgOverride: refineCfgOverride,
+                reasoningEffort,
+                roundTag: 'r2_tile',
+              });
+            } else {
+              coreBox = null;
+            }
+          } else if (!refineRes.found && usedTile) {
+            coreBox = null;
+          }
+          if (refineRes?.found && refineRes.coreBox) {
+            coreBox = refineRes.coreBox;
+            if (refineRes.printedHeadline) printedHeadline = refineRes.printedHeadline;
+          }
+        } catch (err) {
+          logger.warn(`[按需剪报精修] ${debugLabel} 异常，保留初定位框：${err.message}`);
+        }
+      }
+
+      if (!coreBox) {
+        logger.warn(`[按需剪报未命中] ${date} 《${group.paperName}》${group.edition}「${entry.item.title}」`);
+        results.set(entry.target.id, {
+          id: entry.target.id,
+          found: false,
+          paper_name: group.paperName,
+          edition: group.edition,
+          reason: '版面未命中目标区域',
+        });
+        continue;
+      }
+
+      // 紧致剪报安全留边：保留广告/报道自身边框完整，同时不带入过多无关邻栏
+      const h = Math.max(20, coreBox[2] - coreBox[0]);
+      const w = Math.max(20, coreBox[3] - coreBox[1]);
+      const padY = Math.round(Math.max(12, Math.min(36, h * padRatio)));
+      const padX = Math.round(Math.max(12, Math.min(36, w * padRatio)));
+      const tightBox = normalizeBox2d([
+        Math.max(0, coreBox[0] - padY),
+        Math.max(0, coreBox[1] - padX),
+        Math.min(1000, coreBox[2] + padY),
+        Math.min(1000, coreBox[3] + padX),
+      ]);
+
+      try {
+        const cropped = await cropNewsClip({
+          imagePath: enhanced.path,
+          alreadyEnhanced: true,
+          box2d: tightBox,
+          outPath: entry.outPath,
+          padX: 0,
+          padY: 0,
+          maxOutWidth: 1600,
+        });
+        results.set(entry.target.id, {
+          id: entry.target.id,
+          found: true,
+          paper_name: group.paperName,
+          edition: group.edition,
+          printed_headline: printedHeadline,
+          core_box: coreBox,
+          box_2d: cropped.box2d,
+          clipFile: entry.clipFile,
+          clipPath: entry.outPath,
+          width: cropped.width,
+          height: cropped.height,
+        });
+        logger.info(
+          `[按需剪报完成] ${debugLabel} core=[${coreBox.join(',')}] tight=[${tightBox.join(',')}] -> ${cropped.width}x${cropped.height}`
+        );
+      } catch (err) {
+        logger.warn(`[按需剪报裁剪失败] ${debugLabel}: ${err.message}`);
+        results.set(entry.target.id, {
+          id: entry.target.id,
+          found: false,
+          paper_name: group.paperName,
+          edition: group.edition,
+          reason: err.message,
+        });
+      }
+    }
+  }
+
+  return results;
+}
+
+function formatSelectedItemsForDigest(items, date = '') {
   return items
     .map((item, idx) => {
       const srcStr =
         Array.isArray(item.sources) && item.sources.length > 0
-          ? item.sources.map((s) => `《${s.paper_name}》${s.edition || '第1版'}`).join('、')
+          ? item.sources.map((s) => formatSourceCitation(s, date)).filter(Boolean).join('、')
           : '出处见原报';
-      return `${idx + 1}. [${item.category} | 重要度 ${item.importance}/5] ${item.title}（出处：${srcStr}）\n   事实摘要：${item.summary}`;
+      const evDateStr = item.event_date ? ` | 核定发生日 ${item.event_date}` : '';
+      return `${idx + 1}. [${item.category} | 重要度 ${item.importance}/5${evDateStr}] ${item.title}（出处：${srcStr}）\n   事实摘要：${item.summary}`;
     })
     .join('\n\n');
 }
@@ -2416,7 +2815,7 @@ const DEFAULT_DIGEST_SYSTEM_PROMPT = [
   '写作铁律：',
   '1. **《新闻联播》正式新闻体与事件直述（最高优先级）**：',
   '   - 每条新闻必须直接以事件当事方（人物、部队、政府部门、银行、机构、商号）为主语，写清“何人/何机构在何地发生了何事、采取何举措或取得何进展”，讲清时间、地点、行动与关键数据；',
-  '   - **严禁**出现“《XX报》第X版报道/载/刊……”“据《XX报》第X版消息”“该版记载”“内容涉及……”“……等事件”等目录式转述腔，报刊来源一律只用半角/全角括号附于句末，格式严格为：`（《报纸名》第X版）`。',
+  '   - **严禁**出现“《XX报》第X版报道/载/刊……”“据《XX报》第X版消息”“该版记载”“内容涉及……”“……等事件”等目录式转述腔，报刊来源一律只用半角/全角括号附于句末，格式严格为：`（《报纸名》第X版）`；若输入核定出处中带有跨日见报日期（如因电讯时差隔日见报的 `12月26日《大公报》第2版`），则句末括号必须完整保留见报日期：`（12月26日《大公报》第2版）`，不得擅自省略。',
   '   - 反例：《大公报》第2版报道了孙传芳赴济南以及汉口罢工的相关事宜。',
   '   - 正例：孙传芳七日抵达济南会晤张宗昌，双方就合力应对北伐军战事进行军事磋商（《申报》第3版）；汉口租界工人举行罢工，期间发生外人开枪致工人伤亡事件（《晨报》第2版）。',
   '2. **权威庄重，零点评、零对比、零煽情**：',
@@ -2804,6 +3203,7 @@ export async function generateHundredYearsDigest(date, options = {}) {
         force: false,
         forceOcr: false,
         enableFallback: options.enableFallback !== false,
+        lookaheadDays: options.lookaheadDays,
       });
       itemsData = { path: parsed.itemsPath, items: parsed.items };
     }
@@ -2832,14 +3232,15 @@ export async function generateHundredYearsDigest(date, options = {}) {
       sourceMode = 'curated_items';
       selectedItemsCount = chosen.length;
       itemsPath = itemsData.path || getNewsItemsPath(date);
-      sourceText = formatSelectedItemsForDigest(chosen);
+      sourceText = formatSelectedItemsForDigest(chosen, date);
 
       const citedSet = new Set();
       const citedPapers = new Set();
       for (const it of chosen) {
         for (const src of it.sources || []) {
           if (src?.paper_name) {
-            citedSet.add(`${src.paper_name} ${src.edition || '第1版'}`);
+            const pDate = src.paper_date && src.paper_date !== date ? `${formatShortDateCn(src.paper_date, date)} ` : '';
+            citedSet.add(`${pDate}${src.paper_name} ${src.edition || '第1版'}`);
             citedPapers.add(src.paper_name);
           }
         }

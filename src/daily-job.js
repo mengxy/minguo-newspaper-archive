@@ -13,10 +13,12 @@ import {
 } from './summarizer.js';
 import {
   fileExists,
+  getEventLookaheadDays,
   getHundredYearsAgoDate,
   isDirectRun,
   logger,
   parseEditionsSpec,
+  shiftIsoDate,
   tryImportOptional,
 } from './utils.js';
 
@@ -59,11 +61,17 @@ export async function runDailyJob(options = {}) {
   const noClips = Boolean(options.noClips);
   const noCards = Boolean(options.noCards);
   const noDeploy = Boolean(options.noDeploy);
+  const lookaheadDays = getEventLookaheadDays(options.lookaheadDays);
+  const scrapeToDate = lookaheadDays > 0 ? shiftIsoDate(targetDate, lookaheadDays) || targetDate : targetDate;
 
   const outputDir = getOutputDir();
-  logger.info(`=== 启动每日《百年前的今天》自动生产流水线 (${targetDate}) ===`);
+  logger.info(
+    `=== 启动每日《百年前的今天》自动生产流水线 (${targetDate}${
+      lookaheadDays > 0 ? `，前瞻报面窗口 ${targetDate}..${scrapeToDate}` : ''
+    }) ===`
+  );
 
-  // 1. 抓取当日（如已通过“备稿未来 7 天”抓好，内部自动跳过已完成版面）
+  // 1. 抓取当日及前瞻窗口（T ~ T+lookaheadDays，已抓取的日期与版面内部自动跳过）
   await scrapeTimeline({
     fromDate: targetDate,
     toDate: targetDate,
@@ -74,6 +82,22 @@ export async function runDailyJob(options = {}) {
     force: forceScrape,
     headless: true,
   });
+  if (lookaheadDays > 0 && scrapeToDate > targetDate) {
+    try {
+      await scrapeTimeline({
+        fromDate: shiftIsoDate(targetDate, 1) || targetDate,
+        toDate: scrapeToDate,
+        targetPaper,
+        editions,
+        eventLabel: `百年前的今天前瞻窗口 (${targetDate} -> ${scrapeToDate})`,
+        source: process.env.LIBRARY_SOURCE || 'auto',
+        force: false,
+        headless: true,
+      });
+    } catch (err) {
+      logger.warn(`[前瞻窗口] 抓取 ${targetDate} 后续报面（至 ${scrapeToDate}）失败，降级使用已就绪日期：${err.message}`);
+    }
+  }
 
   // 2. 知识锚定拆条 + 检查或生成跨报汇总稿
   const digestPath = path.join(outputDir, `${targetDate}_百年前的今天_汇总稿.md`);
@@ -81,6 +105,7 @@ export async function runDailyJob(options = {}) {
     await extractDateNewsItems(targetDate, {
       force: true,
       enableFallback: !noFallback,
+      lookaheadDays,
     });
   }
   let generatedDigestNow = false;
@@ -91,6 +116,7 @@ export async function runDailyJob(options = {}) {
       enableFallback: !noFallback,
       skipProofread: noProofread,
       proofreadProvider,
+      lookaheadDays,
     });
     generatedDigestNow = true;
   } else {
@@ -246,6 +272,7 @@ async function runCli() {
       'no-clips': { type: 'boolean', default: false },
       'no-cards': { type: 'boolean', default: false },
       'no-deploy': { type: 'boolean', default: false },
+      'lookahead-days': { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
     allowPositionals: false,
@@ -278,6 +305,7 @@ async function runCli() {
     noClips: values['no-clips'],
     noCards: values['no-cards'],
     noDeploy: values['no-deploy'],
+    lookaheadDays: values['lookahead-days'] !== undefined ? Number(values['lookahead-days']) : undefined,
   });
 }
 

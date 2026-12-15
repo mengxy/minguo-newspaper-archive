@@ -304,8 +304,12 @@ export async function buildArchivePayload() {
 
   const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
   const llmApiKey = (process.env.LLM_API_KEY || '').trim();
+  const magpieBaseUrl = (process.env.MAGPIE_BASE_URL || '').trim();
+  const llmBaseUrl = (process.env.LLM_BASE_URL || '').trim();
   const llmConfigured = Boolean(
-    (geminiApiKey && geminiApiKey !== 'your_gemini_api_key_here') ||
+    magpieBaseUrl ||
+      /(?:127\.0\.0\.1|localhost):3425/i.test(llmBaseUrl) ||
+      (geminiApiKey && geminiApiKey !== 'your_gemini_api_key_here') ||
       (llmApiKey && llmApiKey !== 'your_api_key_here')
   );
 
@@ -1205,6 +1209,21 @@ export async function startServer(options = {}) {
         await serveFileSafe(res, path.join(outputDir, 'xhs-cards', cardDate), cardName, {
           download: isDownload,
           cacheControl: 'public, max-age=3600',
+        });
+        return;
+      }
+
+      if (pathname.startsWith('/xhs-terms/')) {
+        const match = /^\/xhs-terms\/([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+)$/.exec(pathname);
+        if (!match) {
+          sendJson(res, 403, { error: 'Invalid xhs-terms path' });
+          return;
+        }
+        const [, slug, fileName] = match;
+        const isDownload = reqUrl.searchParams.get('download') === '1';
+        await serveFileSafe(res, path.join(outputDir, 'xhs-terms', slug), fileName, {
+          download: isDownload,
+          cacheControl: 'no-cache',
         });
         return;
       }

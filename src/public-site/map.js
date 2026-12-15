@@ -1387,9 +1387,15 @@ export function renderMapWorkbench(archive) {
         dayBtn.textContent = '阅读本日全报 →';
         dayBtn.style.display = '';
         try {
+          var isLatest = state.dailyIdx === days.length - 1;
           var u = new URL(location.href);
-          u.searchParams.set('date', day.date);
-          history.replaceState(null, '', u.pathname + u.search);
+          var hadQueryDate = u.searchParams.has('date');
+          if (hadQueryDate) u.searchParams.delete('date');
+          var nextHash = isLatest && !location.hash.includes('date=') && !hadQueryDate ? location.hash : ('#date=' + day.date);
+          var nextUrl = u.pathname + u.search + nextHash;
+          if (nextUrl !== location.pathname + location.search + location.hash) {
+            history.replaceState(null, '', nextUrl);
+          }
         } catch (e) {}
       }
     }
@@ -1681,6 +1687,19 @@ export function renderMapWorkbench(archive) {
     });
   }
 
+  function readRequestedDate() {
+    try {
+      var hash = (location.hash || '').replace(/^#/, '');
+      if (hash) {
+        var hd = new URLSearchParams(hash).get('date') || '';
+        if (hd) return hd;
+      }
+      return new URLSearchParams(location.search).get('date') || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
   function init() {
     fetch('/map/data.json')
       .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
@@ -1688,8 +1707,7 @@ export function renderMapWorkbench(archive) {
         state.data = data;
         var days = data.days || [];
         state.dailyIdx = Math.max(0, days.length - 1);
-        var qDate = '';
-        try { qDate = new URLSearchParams(location.search).get('date') || ''; } catch (e) {}
+        var qDate = readRequestedDate();
         if (qDate) {
           for (var i = 0; i < days.length; i++) {
             if (days[i].date === qDate) { state.dailyIdx = i; break; }
@@ -1711,7 +1729,7 @@ export function renderMapWorkbench(archive) {
     var root = document.querySelector('.map-workbench');
     var forceImmediate = false;
     try {
-      forceImmediate = Boolean(new URLSearchParams(location.search).get('date')) || location.hash === '#map';
+      forceImmediate = Boolean(readRequestedDate()) || location.hash === '#map';
     } catch (e) {}
     if (!root || forceImmediate || typeof IntersectionObserver === 'undefined') {
       started = true;
@@ -1752,7 +1770,7 @@ export function renderMapRedirectPage(overrides = {}) {
   <title>正在前往左图右史 · ${escapeHtml(siteConfig.siteName)}</title>
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
   <meta http-equiv="refresh" content="0;url=/" />
-  <script>location.replace('/' + (location.search || '') + (location.hash || ''));</script>
+  <script>(function(){var p=new URLSearchParams(location.search);var d=p.get('date');var h=location.hash||'';if(d){p.delete('date');h='#date='+encodeURIComponent(d);}var q=p.toString();location.replace('/'+(q?'?'+q:'')+h);})();</script>
 </head>
 <body style="font-family:sans-serif;background:#F5F0E6;color:#1C1917;padding:40px">
   <p>正在跳转至 <a href="/">「左图右史」首页</a>…</p>
