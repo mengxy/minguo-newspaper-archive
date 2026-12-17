@@ -1,9 +1,9 @@
 import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from 'playwright';
 import selectors from '../config/selectors.js';
 import { ensureAuthStateExists, isSessionExpired } from './auth.js';
+import { launchHeadlessBrowser } from './browser-launch.js';
 import {
   ArchiveNotFoundError,
   detectImageFormat,
@@ -948,7 +948,7 @@ export async function scrapeTimeline(options = {}) {
     }）。`
   );
 
-  const browser = await chromium.launch({
+  const browser = await launchHeadlessBrowser({
     headless,
     slowMo: Number(process.env.BROWSER_SLOW_MO) || 0,
   });
