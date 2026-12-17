@@ -239,7 +239,7 @@ npm run cf:deploy       # 构建并部署到 Cloudflare
 │   └── cloudflare/
 │       └── worker.js             # 边缘 Worker（www 301、/api 拦截、安全头）
 ├── web/                          # 内网工作台前端（抓取控制台、拆条校审、Prompt 实验室）
-└── docs/                         # 公开协作规则
+└── LICENSE                       # MIT
 ```
 
 ---
