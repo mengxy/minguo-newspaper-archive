@@ -72,6 +72,10 @@ function buildCloudflareHeaders() {
     '  Content-Type: application/xml; charset=utf-8',
     '  Cache-Control: public, max-age=600, s-maxage=3600',
     '',
+    '/sitemap-core.xml',
+    '  Content-Type: application/xml; charset=utf-8',
+    '  Cache-Control: public, max-age=600, s-maxage=3600',
+    '',
     '/feed.xml',
     '  Content-Type: application/rss+xml; charset=utf-8',
     '  Cache-Control: public, max-age=600, s-maxage=3600',
@@ -240,7 +244,9 @@ export async function buildPublicStaticSite(options = {}) {
     'utf-8'
   );
   await fs.writeFile(path.join(distDir, '404.html'), renderNotFoundPage(renderOpts), 'utf-8');
-  await fs.writeFile(path.join(distDir, 'sitemap.xml'), renderSitemapXml(archive, renderOpts), 'utf-8');
+  const coreSitemapXml = renderSitemapXml(archive, renderOpts);
+  await fs.writeFile(path.join(distDir, 'sitemap.xml'), coreSitemapXml, 'utf-8');
+  await fs.writeFile(path.join(distDir, 'sitemap-core.xml'), coreSitemapXml, 'utf-8');
   await fs.writeFile(path.join(distDir, 'robots.txt'), renderRobotsTxt(renderOpts), 'utf-8');
   await fs.writeFile(path.join(distDir, 'llms.txt'), renderLlmsTxt(archive, renderOpts), 'utf-8');
   await fs.writeFile(path.join(distDir, 'feed.xml'), renderRssFeed(archive, renderOpts), 'utf-8');

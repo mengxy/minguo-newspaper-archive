@@ -685,6 +685,8 @@ export async function startServer(options = {}) {
   const host = options.host || process.env.WEB_HOST || '0.0.0.0';
   const port = Number(options.port ?? process.env.WEB_PORT) || 3000;
   const outputDir = getOutputDir();
+  // 运营总览看板为私有运营模块：公开仓树里没有该目录，缺失时静默跳过（不影响 /ops-dashboard 以外的路由）
+  const opsDashboard = await tryImportOptional('./ops-dashboard/http.js', import.meta.url);
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -693,6 +695,16 @@ export async function startServer(options = {}) {
 
       if (!['GET', 'HEAD', 'POST'].includes(req.method || '')) {
         sendJson(res, 405, { error: 'Method not allowed' });
+        return;
+      }
+
+      if (
+        opsDashboard &&
+        (pathname === '/ops-dashboard' ||
+          pathname.startsWith('/ops-dashboard/') ||
+          pathname.startsWith('/api/ops-dashboard/'))
+      ) {
+        await opsDashboard.handleOpsRequest(req, res, reqUrl);
         return;
       }
 

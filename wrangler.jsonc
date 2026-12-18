@@ -15,6 +15,14 @@
     { "pattern": "bainian.today", "custom_domain": true },
     { "pattern": "www.bainian.today", "custom_domain": true }
   ],
+  "d1_databases": [
+    {
+      "binding": "ARCHIVE_DB",
+      "database_name": "bainian-archive",
+      "database_id": "3d58d7e1-b4ba-443f-a6bb-739cb8de59f5",
+      "migrations_dir": "migrations"
+    }
+  ],
   "observability": {
     "enabled": true
   }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { catalogDatePages } from './article-catalog.js';
 import { buildPublicStaticSite } from './public-site/build.js';
+import { syncArchiveToD1 } from './public-site/d1-sync.js';
 import { scrapeTimeline } from './scraper.js';
 import {
   ensureDateTranscript,
@@ -30,8 +31,10 @@ import {
 // 仅用于公网 bainian.today / 内网工作台 / MCP 展示（小红书发稿已收拢至 xhs-editorial 队列，不再跑旧版 xhs-livelihood）
 const coverGeneratorMod = await tryImportOptional('./cover-generator.js', import.meta.url);
 const xhsCardsMod = await tryImportOptional('./xhs-cards.js', import.meta.url);
+const xQueueMod = await tryImportOptional('./x-queue.js', import.meta.url);
 const generateXhsCover = coverGeneratorMod?.generateXhsCover || null;
 const generateXhsCards = xhsCardsMod?.generateXhsCards || null;
+const generateXQueue = xQueueMod?.generateXQueue || null;
 
 const execFileAsync = promisify(execFile);
 
@@ -178,12 +181,31 @@ export async function runDailyJob(options = {}) {
     }
   }
 
+  // 3.6 生成当日 X 推文预备队列（output/x-queue/<date>/queue.json），不阻塞主链路
+  let xQueueCount = 0;
+  if (generateXQueue && (await fileExists(itemsJsonPath))) {
+    try {
+      const xqRes = await generateXQueue(targetDate, {
+        force: forceClips || generatedDigestNow,
+      });
+      xQueueCount = xqRes?.queue?.posts?.length || 0;
+    } catch (err) {
+      logger.warn(`X 推文预备队列生成失败，跳过并继续流水线：${err.message}`);
+    }
+  }
+
   // 4. 构建静态站点并可选发布到 Cloudflare
   let deployed = false;
   let distDir = null;
   if (!noDeploy) {
     const built = await buildPublicStaticSite();
     distDir = built.distDir;
+    try {
+      logger.info('正在同步公开窗口全报结构化档案至 Cloudflare D1 (bainian-archive)...');
+      await syncArchiveToD1({ remote: true });
+    } catch (err) {
+      logger.warn(`Cloudflare D1 同步失败，将继续部署静态站：${err.message}`);
+    }
     const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
     logger.info('正在通过 Wrangler 发布到 Cloudflare Workers (bainian.today)...');
     const { stdout, stderr } = await execFileAsync(npxBin, ['wrangler', 'deploy'], {
@@ -248,6 +270,9 @@ export async function runDailyJob(options = {}) {
           force: false,
           minguoDate,
         });
+        if (generateXQueue && (await fileExists(path.join(outputDir, `${futureDate}_新闻条目.json`)))) {
+          await generateXQueue(futureDate, { force: false });
+        }
         prefetchedDates.push(futureDate);
       } catch (err) {
         logger.warn(`[编稿底料预备] ${futureDate} OCR/编目失败，已跳过：${err.message}`);
@@ -267,6 +292,7 @@ export async function runDailyJob(options = {}) {
     cover_prompt: coverRes?.prompt || null,
     clips_located: clipsLocated,
     xhs_cards_count: xhsCardsCount,
+    x_queue_count: xQueueCount,
     prefetched_dates: prefetchedDates,
     dist_dir: distDir,
     deployed,

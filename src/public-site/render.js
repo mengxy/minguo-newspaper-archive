@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { buildXhsCoverPrompt } from '../cover-prompt.js';
+import { buildArticleShortId, buildArticleTitleSlug } from './d1-sync.js';
 import {
   fileExists,
   formatSourceCitation,
@@ -576,6 +578,7 @@ export async function loadPublicArchive(options = {}) {
     options.untilToday100 !== undefined
       ? Boolean(options.untilToday100)
       : process.env.PUBLIC_UNTIL_TODAY_100 !== 'false';
+  const untilDate = untilToday100 ? today100.isoDate : '9999-12-31';
   const outputDir = getOutputDir();
   const timelinePath = getTimelinePath();
 
@@ -599,6 +602,65 @@ export async function loadPublicArchive(options = {}) {
   const metaFiles = outputEntries.filter((name) => /^\d{4}-\d{2}-\d{2}_meta\.json$/.test(name));
 
   const dayList = [];
+  const catalogByDate = new Map();
+  const archiveDbPath = path.join(outputDir, 'archive.sqlite');
+  if (await fileExists(archiveDbPath)) {
+    let db = null;
+    try {
+      db = new DatabaseSync(archiveDbPath, { readOnly: true });
+      const pageRows = db
+        .prepare(
+          `SELECT paper_date, paper_name, edition, edition_number, article_count
+           FROM pages
+           WHERE paper_date >= ? AND paper_date <= ?
+           ORDER BY paper_date ASC, paper_name ASC, edition_number ASC`
+        )
+        .all(sinceDate, untilDate);
+      const artRows = db
+        .prepare(
+          `SELECT article_id, paper_date, paper_name, edition, edition_number,
+                  article_type, category, title, summary, importance_hint
+           FROM articles
+           WHERE paper_date >= ? AND paper_date <= ?
+           ORDER BY paper_date ASC, importance_hint DESC, top_y ASC, article_id ASC`
+        )
+        .all(sinceDate, untilDate);
+
+      for (const p of pageRows) {
+        if (!catalogByDate.has(p.paper_date)) {
+          catalogByDate.set(p.paper_date, { pages: [], articles: [] });
+        }
+        catalogByDate.get(p.paper_date).pages.push({
+          ...p,
+          paper_slug: getPaperMeta(p.paper_name).slug,
+        });
+      }
+      for (const a of artRows) {
+        if (!catalogByDate.has(a.paper_date)) {
+          catalogByDate.set(a.paper_date, { pages: [], articles: [] });
+        }
+        const paperSlug = getPaperMeta(a.paper_name).slug;
+        const shortId = buildArticleShortId(a.article_id, a.paper_date, paperSlug, a.edition_number);
+        const titleSlug = buildArticleTitleSlug(a.title);
+        catalogByDate.get(a.paper_date).articles.push({
+          ...a,
+          paper_slug: paperSlug,
+          short_id: shortId,
+          article_path: titleSlug
+            ? `/article/${encodeURIComponent(shortId)}/${encodeURIComponent(titleSlug)}/`
+            : `/article/${encodeURIComponent(shortId)}/`,
+        });
+      }
+    } catch {
+      // ignore optional archive.sqlite read errors
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore close error
+      }
+    }
+  }
   let rawBytesTotal = 0;
   let optimizedThumbBytesTotal = 0;
   let optimizedViewBytesTotal = 0;
@@ -858,6 +920,8 @@ export async function loadPublicArchive(options = {}) {
       news_items: newsItems,
       news_clips: newsClips,
       xhs_cards: xhsCards,
+      catalog_pages: catalogByDate.get(date)?.pages || [],
+      catalog_articles: catalogByDate.get(date)?.articles || [],
       paper_names: paperNames,
       papers: optimizedPapers,
       cover: coverPaper,
@@ -1168,6 +1232,7 @@ export function renderLayout({
         <nav class="pub-nav" aria-label="主导航">
           <a class="nav-link nav-home ${activeNav === 'home' ? 'active' : ''}" href="/">左图右史</a>
           <a class="nav-link ${activeNav === 'archive' ? 'active' : ''}" href="/archive/">往期目录</a>
+          <a class="nav-link ${activeNav === 'search' ? 'active' : ''}" href="/search">全文检索</a>
           ${randomBtnHtml}
           ${githubNavHtml}
         </nav>
@@ -1524,6 +1589,12 @@ export function renderDayPage(archive, date, overrides = {}) {
   const nextDay = idx < archive.daysAsc.length - 1 ? archive.daysAsc[idx + 1] : null;
   const allDates = archive.days.map((d) => d.date);
 
+  const catalogPages = Array.isArray(day.catalog_pages) ? day.catalog_pages : [];
+  const catalogArticles = Array.isArray(day.catalog_articles) ? day.catalog_articles : [];
+  const catalogPageMap = new Map(
+    catalogPages.map((cp) => [`${cp.paper_name}#${cp.edition_number}`, cp])
+  );
+
   // 按报刊分组展示版面，并建立正文引用的精确页码索引
   const grouped = new Map();
   for (const p of day.papers) {
@@ -1558,6 +1629,15 @@ export function renderDayPage(archive, date, overrides = {}) {
             edHint = '时政要闻 · 点击放大';
           }
 
+          const catPage = catalogPageMap.get(key);
+          const readerBadge = catPage
+            ? `<a href="/day/${escapeHtml(day.date)}/${escapeHtml(catPage.paper_slug)}/${escapeHtml(
+                catPage.edition_number
+              )}/" onclick="event.stopPropagation()" style="display:inline-block;margin-top:4px;font-size:11px;color:var(--accent);font-weight:600;text-decoration:underline">图文对照 (${escapeHtml(
+                catPage.article_count
+              )}条) →</a>`
+            : '';
+
           return `
             <figure class="scan-fig" data-lb-idx="${curIdx}" tabindex="0" role="button" aria-label="放大阅览《${escapeHtml(
               p.paper_name
@@ -1570,6 +1650,7 @@ export function renderDayPage(archive, date, overrides = {}) {
               <figcaption class="scan-cap">
                 <strong>${escapeHtml(p.edition)}</strong>
                 <span>${edHint}</span>
+                ${readerBadge}
               </figcaption>
             </figure>
           `;
@@ -1784,6 +1865,69 @@ export function renderDayPage(archive, date, overrides = {}) {
       </div>
       ${groupsHtml}
     </section>
+
+    ${
+      catalogArticles.length > 0
+        ? (() => {
+            const typeMap = {
+              news: '新闻',
+              telegram: '专电',
+              editorial: '社论',
+              notice: '启事',
+              ad: '广告',
+              market_quote: '商情',
+              serial: '副刊',
+            };
+            const renderCatalogRow = (a) => `
+              <li style="padding:10px 0;border-bottom:1px solid var(--line)">
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--muted);margin-bottom:3px">
+                  <a href="/day/${escapeHtml(day.date)}/${escapeHtml(a.paper_slug)}/${escapeHtml(
+                    a.edition_number
+                  )}/#a-${encodeURIComponent(a.article_id)}" style="color:var(--accent);font-weight:600">《${escapeHtml(
+                    a.paper_name
+                  )}》${escapeHtml(a.edition)}</a>
+                  <span>· ${escapeHtml(a.category || '综合')}</span>
+                  <span>· ${escapeHtml(typeMap[a.article_type] || a.article_type || '新闻')}</span>
+                </div>
+                <a href="${escapeHtml(
+                  a.article_path || `/article/${encodeURIComponent(a.article_id)}/`
+                )}" style="font-family:var(--serif);font-size:16px;font-weight:700;color:var(--ink);display:block;margin-bottom:4px">${escapeHtml(
+                  a.title
+                )}</a>
+                <p style="margin:0;font-size:13px;color:var(--muted);line-height:1.6">${escapeHtml(a.summary)}</p>
+              </li>`;
+            const topRows = catalogArticles.slice(0, 30).map(renderCatalogRow).join('');
+            const restRows = catalogArticles.slice(30).map(renderCatalogRow).join('');
+            const pagePills = catalogPages
+              .map(
+                (cp) =>
+                  `<a class="nav-link" href="/day/${escapeHtml(day.date)}/${escapeHtml(cp.paper_slug)}/${escapeHtml(
+                    cp.edition_number
+                  )}/">《${escapeHtml(cp.paper_name)}》${escapeHtml(cp.edition)} (${escapeHtml(
+                    cp.article_count
+                  )})</a>`
+              )
+              .join('');
+            return `
+    <section class="article-box" id="full-catalog" aria-label="当日全报结构化编目" style="margin-top:20px">
+      <div class="sec-head" style="margin-bottom:10px">
+        <h2 style="margin:0;font-family:var(--serif);font-size:20px">当日全报结构化编目（共 ${catalogArticles.length} 条）</h2>
+        <a class="nav-link" href="/search?q=${encodeURIComponent(day.date)}">跨日全文检索 →</a>
+      </div>
+      <p style="font-size:13px;color:var(--muted);margin:0 0 12px">以下为当日收录报刊全部版面拆解出的新闻、专电、广告、启事与商情目录。点击版面按钮可进入<strong>左图右文红框对照阅读器</strong>，点击标题可进入单条独立档案页。</p>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px">${pagePills}</div>
+      <ul style="list-style:none;margin:0;padding:0">${topRows}</ul>
+      ${
+        restRows
+          ? `<details style="margin-top:12px"><summary style="cursor:pointer;font-size:14px;font-weight:600;color:var(--accent);padding:8px 0">展开其余 ${
+              catalogArticles.length - 30
+            } 条当日全报编目（含本埠新闻、广告与启事）</summary><ul style="list-style:none;margin:0;padding:0">${restRows}</ul></details>`
+          : ''
+      }
+    </section>`;
+          })()
+        : ''
+    }
 
     <nav class="pager" aria-label="往期前后翻页">
       <div>${

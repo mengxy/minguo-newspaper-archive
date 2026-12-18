@@ -7,17 +7,19 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522.5-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Playwright](https://img.shields.io/badge/Playwright-Chromium-2EAD33?logo=playwright&logoColor=white)](https://playwright.dev/)
 [![PaddleOCR-VL](https://img.shields.io/badge/OCR-PaddleOCR--VL%201.8-FF6F00)](scripts/paddleocr-vl-ocr.py)
-[![SQLite FTS5](https://img.shields.io/badge/Search-SQLite%20FTS5-003B57?logo=sqlite&logoColor=white)](src/archive-db.js)
-[![Cloudflare Workers](https://img.shields.io/badge/Deploy-Cloudflare%20Workers-F38020?logo=cloudflare&logoColor=white)](wrangler.jsonc)
+[![SQLite FTS5](https://img.shields.io/badge/Search-SQLite%20%2F%20D1%20FTS5-003B57?logo=sqlite&logoColor=white)](migrations/0001_archive_schema.sql)
+[![Cloudflare Workers](https://img.shields.io/badge/Deploy-Cloudflare%20Workers%20%2B%20D1-F38020?logo=cloudflare&logoColor=white)](wrangler.jsonc)
 
 ![原报扫描 → 自适应增强 → 双框定位与终审 → 高清切片 → 网站与交互舆图](assets/readme-hero.jpg)
 
 **把 1911–1949 年的竖排繁体旧报高清扫描件，自动变成可检索的史料库、精准到一条新闻的剪报，和每天更新的「百年前的今天」网站。**
 
-一条命令抓取当日原报 → 本地 OCR 转录全版文字 → AI 定位并裁出每一条新闻的高清切片 → 生成可直接发布的静态站点与历史舆图。每天 00:00，网站自动翻开一百年前同月同日的报纸。
+一条命令抓取当日原报 → 本地 OCR 转录全版文字 → AI 定位并裁出每一条新闻的高清切片 → 同步至 Cloudflare D1 与静态边缘站点。每天 00:00，网站自动翻开一百年前同月同日的报纸，支持整版图文对照阅读与跨日中文全文检索。
 
 > 🌐 **在线体验：[https://bainian.today/](https://bainian.today/)**
 > · 「左图右史」首页与交互舆图：[/map/](https://bainian.today/map/)
+> · 跨日全文检索（D1 FTS5）：[/search](https://bainian.today/search)
+> · 版面图文对照阅读器（示例）：[/day/1926-12-17/shenbao/1/](https://bainian.today/day/1926-12-17/shenbao/1/)
 > · 单日原报汇总（示例）：[/day/1926-12-17/](https://bainian.today/day/1926-12-17/)
 > · 全部归档：[/archive/](https://bainian.today/archive/) · 只读 JSON：[/today.json](https://bainian.today/today.json)
 
@@ -30,9 +32,9 @@
 | 📰 **双源高清采集** | 《申报》《大公报》《益世报》《顺天时报》等 12 种民国报纸；中国国家图书馆 `read.nlc.cn` 与抗日战争与近代中日关系文献数据平台 `modernhistory.org.cn` 双源路由，自动解析 IIIF Manifest 抓取 12–50 MP 原版扫描图 |
 | 🔍 **本地 OCR 全版转录** | 本地 PaddleOCR-VL 1.8（PP-DocLayoutV4 + MLX 8bit）逐版识别竖排繁体，单版约 6,000 字，同时落盘四点多边形与阅读顺序坐标；本地环境缺失时自动回退云端 VLM |
 | ✂️ **AI 视觉双框切片** | OCR-Layout 坐标优先定位，干净命中零视觉调用直出；粘连块、跨栏块走局部上下文精修，并以「绿框 FINAL_CROP + 蓝框 CORE」双框可视化终审，确保标题与正文完整居中 |
-| 🗄️ **结构化史料库** | 全版归并为 7 类文章（新闻 / 电讯 / 社论 / 启事 / 广告 / 行情 / 连载），OpenCC 繁转简归一，SQLite + CJK bigram FTS5 毫秒级全文检索；按事件发生日 `event_date` 跨日召回滞后电讯 |
+| 🗄️ **结构化史料库** | 全版归并为 7 类文章（新闻 / 专电 / 社论 / 启事 / 广告 / 商情 / 副刊），OpenCC 繁转简归一，本地 SQLite 与云端 Cloudflare D1 双端 CJK bigram FTS5 毫秒级全文检索；按事件发生日 `event_date` 跨日召回滞后电讯 |
 | 🗺️ **民国历史交互舆图** | 1911–1949 年省域、军阀势力消长与军事行动线路：派系着色、根据地县域轮廓、时间轴播放，地图与当日要闻联动（「左图右史」） |
-| 🚀 **零运维发布** | 纯静态站点打包 + Cloudflare Workers Static Assets 全球边缘分发；只输出静态 HTML / WebP / JSON，不暴露任何管理接口 |
+| 🚀 **Workers + D1 混合发布** | Cloudflare Workers Static Assets 静态边缘分发 + D1 结构化全报 SSR：单条 SEO 永久页、版面图文红框双向联动阅读器、跨日检索 `/search` 与动态 Sitemap Index，不暴露任何管理接口 |
 
 ---
 
@@ -59,7 +61,9 @@
   • 历史年表防漏核验 + 14 天语义去重
           │
           ▼
-[发布层] 内网工作台 (:3000) / 外网纯静态站（bainian.today，Cloudflare Workers）
+[发布层] 内网工作台 (:3000) / 外网 Cloudflare Workers + Static Assets + D1 (bainian.today)
+  • Static Assets：静态日页、全报内链、交互舆图与 480w/1280w WebP 边缘直出
+  • D1 (bainian-archive) + FTS5：/article/<short_id>/<title_slug>/、/day/<date>/<paper>/<ed>/、/search、动态 /sitemap*.xml
 ```
 
 ---
@@ -85,11 +89,15 @@
 - **SQLite 史料库**（`src/archive-db.js`，内置 `node:sqlite`）：全版 7 类结构化文章、OpenCC 繁转简归一实体，自定义 CJK bigram FTS5 分词，单日事件检索与中文关键词检索均为毫秒级。
 - **事件发生日归档**（`src/knowledge.js`）：民国电讯常见 1–7 天见报滞后，按 `event_date` 跨日查库召回滞后报道，配合历史年表锚定防漏与 14 天语义去重，再按当日要闻生成正式新闻体摘要。
 
-### 4. 零运维 Cloudflare Workers 静态发布 + 交互舆图
+### 4. Cloudflare Workers + Static Assets + D1 全报上站与交互舆图
 
-- `npm run build:public` 一次性产出静态站：内联关键 CSS、OpenGraph / Twitter Meta、JSON-LD、`sitemap.xml`、`feed.xml`、`llms.txt`、`today.json` 与单日 `digest.json`。
-- WebP 增量转码（480w 缩略图 + 1280w 高清阅览图），`/media/*` 一年不可变缓存直出边缘，`run_worker_first` 只拦截页面路由，图片流量全部走免费 CDN。
-- 民国历史交互舆图 `/map/`：省域底图、军阀派系势力消长、军事线路、根据地精细县域轮廓，支持时间轴播放与事件筛选，与当日要闻同屏联动。
+- **静态 + D1 混合边缘架构**：`npm run build:public` 产出静态日页、交互舆图、480w/1280w WebP 与静态资源（`/media/*` 一年不可变缓存直出免费边缘 CDN）；`npm run d1:sync:remote` 按公开日期窗口幂等同步本地 `archive.sqlite` 至 Cloudflare D1（`bainian-archive`），由边缘 Worker 结合 Cloudflare Edge Cache 提供毫秒级 SSR：
+  - **单条 SEO 永久页**（`/article/<short_id>/<title_slug>/`）：短 ID + 语义标题 slug（旧短链自动 301 至规范路径），展示结构化摘要、完整 OCR 原文、人物/机构/地点实体标签、相邻条目与原报入口，并注入 `NewsArticle` JSON-LD；
+  - **版面图文双向联动阅读器**（`/day/<date>/<paper_slug>/<edition_no>/`）：在高清原报扫描图上基于 `bbox_1000` 坐标叠加红框热区，点击报面自动定位左侧条目，点击条目高亮并聚焦原报对应区域；
+  - **中文 bigram FTS5 跨日全文检索**（`/search`）：基于 OpenCC 繁转简与 bigram 分词，支持跨日搜索人名、地名、物价、老广告，并可按报纸与 7 类体裁筛选；
+  - **动态 Sitemap Index 与日页全报内链**：`/sitemap.xml` 动态汇总 `sitemap-core.xml` 与分页 `sitemap-articles-*.xml`，同时静态日页 `/day/<date>/` 自动挂载当日全报版面与精选条目内链；
+  - **安全隔离**：仅放行只读 `/api/catalog/day/<date>`，其余 `/api/*` 路径一律由 Worker 返回 `404`。
+- **民国历史交互舆图 `/map/`**：省域底图、军阀派系势力消长、军事线路、根据地精细县域轮廓，支持时间轴播放与事件筛选，与当日要闻同屏联动。
 
 ---
 
@@ -181,16 +189,23 @@ npm run daily -- --no-deploy
 # 内网工作台（http://localhost:3000）
 npm run web
 
-# 构建并部署公网站点
-npm run build:public    # 产出 dist-public/
-npm run cf:dev          # 本地模拟 Workers 预览
-npm run cf:deploy       # 构建并部署到 Cloudflare
+# 构建静态站、同步 D1 结构化档案并部署到 Cloudflare
+npm run build:public        # 产出 dist-public/
+npm run d1:sync:local       # 同步公开窗口 archive.sqlite + FTS5 到本地 D1
+npm run d1:sync:remote      # 同步到远程 Cloudflare D1（已接入 npm run daily）
+npm run test:archive-site   # 运行 D1 档案路由、URL 规范化与 FTS5 查询单测
+npm run cf:dev              # 本地模拟 Workers + D1 预览
+npm run cf:deploy           # 构建静态资源并部署 Worker 到 Cloudflare
 ```
+
+> 自部署提示：首次部署到自己的 Cloudflare 账号前，请执行 `npx wrangler d1 create bainian-archive` 并将生成的 `database_id` 替换到 [wrangler.jsonc](wrangler.jsonc) 中，再运行 `npm run d1:sync:remote` 与 `npm run cf:deploy`。
 
 公网只读接口：
 
 - 当日最新汇总：`https://bainian.today/today.json`
-- 单日归档汇总：`https://bainian.today/day/1926-12-15/digest.json`
+- 单日归档汇总：`https://bainian.today/day/1926-12-17/digest.json`
+- 单日全报编目：`https://bainian.today/api/catalog/day/1926-12-17`
+- 跨日全文检索：`https://bainian.today/search?q=孙传芳`
 
 ---
 
@@ -198,9 +213,11 @@ npm run cf:deploy       # 构建并部署到 Cloudflare
 
 ```text
 ├── package.json
-├── wrangler.jsonc                # Cloudflare Workers Static Assets 与自定义域名配置
+├── wrangler.jsonc                # Cloudflare Workers Static Assets、D1 绑定与自定义域名配置
 ├── .env.example                  # 环境变量示例
 ├── assets/                       # README 拼图与 Social Preview 分享图
+├── migrations/
+│   └── 0001_archive_schema.sql   # Cloudflare D1 结构化档案与 FTS5 建表脚本
 ├── config/
 │   └── selectors.js              # 双数据源 API、页面选择器与高清图拦截配置
 ├── data/
@@ -232,12 +249,15 @@ npm run cf:deploy       # 构建并部署到 Cloudflare
 │   ├── browser-launch.js         # 浏览器启动与登录态辅助
 │   ├── utils.js                  # 纪年换算、重试、文件识别等工具
 │   ├── public-site/
-│   │   ├── build.js              # 纯静态站点打包器（输出 dist-public/）
+│   │   ├── build.js              # 静态站点打包器（输出 dist-public/ 与 sitemap-core.xml）
+│   │   ├── d1-sync.js            # archive.sqlite → Cloudflare D1 幂等批次同步器
 │   │   ├── media.js              # cwebp / sips 增量生成缩略图与高清阅览图
 │   │   ├── map.js / map-geo.js   # 交互舆图（/map/）与「左图右史」数据引擎
-│   │   └── render.js             # SSR HTML / JSON-LD / Sitemap / RSS / today.json
+│   │   └── render.js             # SSR HTML / JSON-LD / Sitemap / RSS / today.json / 日页全报内链
 │   └── cloudflare/
-│       └── worker.js             # 边缘 Worker（www 301、/api 拦截、安全头）
+│       ├── worker.js             # 边缘 Worker（www 301、Edge Cache、/api 隔离、安全头）
+│       ├── archive-routes.js     # D1 动态 SSR（/article/*、版面阅读器、/search、动态 Sitemap）
+│       └── archive-routes.test.js # 路由、规范 URL 与 FTS5 分词单元测试
 ├── web/                          # 内网工作台前端（抓取控制台、拆条校审、Prompt 实验室）
 └── LICENSE                       # MIT
 ```
