@@ -30,8 +30,8 @@ import {
   shiftIsoDate,
   toMinguoDate,
   writeJsonAtomic,
-} from './utils.js';
-import { normalizeEntityList, normalizeEntityName } from './zh-normalize.js';
+} from '../shared/utils.js';
+import { normalizeEntityList, normalizeEntityName } from '../shared/zh-normalize.js';
 
 export const ARTICLE_TYPES = [
   'news',

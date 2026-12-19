@@ -1,12 +1,12 @@
 import 'dotenv/config';
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { parseArgs, promisify } from 'node:util';
-import { catalogDatePages } from './article-catalog.js';
-import { buildPublicStaticSite } from './public-site/build.js';
-import { syncArchiveToD1 } from './public-site/d1-sync.js';
-import { scrapeTimeline } from './scraper.js';
+import { parseArgs } from 'node:util';
+import { catalogDatePages } from './archive/article-catalog.js';
+import { buildPublicStaticSite } from './site/public/build.js';
+import { syncArchiveToD1 } from './site/public/d1-sync.js';
+import { execFileWithRetry } from './site/public/wrangler-retry.js';
+import { scrapeTimeline } from './archive/scraper.js';
 import {
   ensureDateTranscript,
   extractDateNewsItems,
@@ -14,7 +14,7 @@ import {
   locateDateNewsClips,
   normalizeDigestStyle,
   selectBalancedEditions,
-} from './summarizer.js';
+} from './archive/summarizer.js';
 import {
   fileExists,
   getEventLookaheadDays,
@@ -26,17 +26,11 @@ import {
   shiftIsoDate,
   toMinguoDate,
   tryImportOptional,
-} from './utils.js';
+} from './shared/utils.js';
 
-// 仅用于公网 bainian.today / 内网工作台 / MCP 展示（小红书发稿已收拢至 xhs-editorial 队列，不再跑旧版 xhs-livelihood）
-const coverGeneratorMod = await tryImportOptional('./cover-generator.js', import.meta.url);
-const xhsCardsMod = await tryImportOptional('./xhs-cards.js', import.meta.url);
-const xQueueMod = await tryImportOptional('./x-queue.js', import.meta.url);
-const generateXhsCover = coverGeneratorMod?.generateXhsCover || null;
-const generateXhsCards = xhsCardsMod?.generateXhsCards || null;
+// X 推文预备队列（私有运营模块，公开仓缺失时自动跳过）
+const xQueueMod = await tryImportOptional('./editorial/x/queue.js', import.meta.url);
 const generateXQueue = xQueueMod?.generateXQueue || null;
-
-const execFileAsync = promisify(execFile);
 
 function getOutputDir() {
   return path.resolve(process.cwd(), process.env.OUTPUT_DIR || './output');
@@ -160,28 +154,7 @@ export async function runDailyJob(options = {}) {
     }
   }
 
-  // 3. 确保官网展示用 3:4 头图 Prompt（及可选封面图）就绪（仅服务公网/工作台/MCP 展示）
-  const coverRes = generateXhsCover
-    ? await generateXhsCover(targetDate, {
-        promptOnly: noCover,
-        force: forceCover || generatedDigestNow,
-      })
-    : null;
-
-  // 3.5 生成官网展示用 3:4 复古报摘切片图文卡（仅服务公网/工作台/MCP 展示，不阻塞发布主链路）
-  let xhsCardsCount = 0;
-  if (generateXhsCards && !noCards && (await fileExists(itemsJsonPath))) {
-    try {
-      const cardRes = await generateXhsCards(targetDate, {
-        force: forceCards || generatedDigestNow,
-      });
-      xhsCardsCount = cardRes?.cards_data?.count || 0;
-    } catch (err) {
-      logger.warn(`官网 3:4 切片图文卡生成失败，跳过并继续流水线：${err.message}`);
-    }
-  }
-
-  // 3.6 生成当日 X 推文预备队列（output/x-queue/<date>/queue.json），不阻塞主链路
+  // 3. 生成当日 X 推文预备队列（output/x-queue/<date>/queue.json），不阻塞主链路
   let xQueueCount = 0;
   if (generateXQueue && (await fileExists(itemsJsonPath))) {
     try {
@@ -208,10 +181,11 @@ export async function runDailyJob(options = {}) {
     }
     const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
     logger.info('正在通过 Wrangler 发布到 Cloudflare Workers (bainian.today)...');
-    const { stdout, stderr } = await execFileAsync(npxBin, ['wrangler', 'deploy'], {
+    const { stdout, stderr } = await execFileWithRetry(npxBin, ['wrangler', 'deploy'], {
       cwd: process.cwd(),
       env: process.env,
       maxBuffer: 10 * 1024 * 1024,
+      label: 'wrangler deploy',
     });
     if (stdout?.trim()) logger.info(stdout.trim());
     if (stderr?.trim()) logger.warn(stderr.trim());
@@ -280,18 +254,10 @@ export async function runDailyJob(options = {}) {
     }
   }
 
-  const coverImagePath = path.join(outputDir, `${targetDate}_小红书头图.png`);
   const summary = {
     date: targetDate,
     digest_path: (await fileExists(digestPath)) ? digestPath : null,
-    cover_prompt_path: coverRes?.promptPath || null,
-    cover_image_path: (await fileExists(coverImagePath)) ? coverImagePath : null,
-    keywords: coverRes?.keywords || null,
-    main_headline: coverRes?.mainHeadline || null,
-    subtitle: coverRes?.subtitle || null,
-    cover_prompt: coverRes?.prompt || null,
     clips_located: clipsLocated,
-    xhs_cards_count: xhsCardsCount,
     x_queue_count: xQueueCount,
     prefetched_dates: prefetchedDates,
     dist_dir: distDir,

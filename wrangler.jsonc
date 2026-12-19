@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "bainian-today",
-  "main": "src/cloudflare/worker.js",
+  "main": "src/site/cloudflare/worker.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
   "assets": {

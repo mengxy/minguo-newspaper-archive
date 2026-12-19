@@ -2,17 +2,14 @@ import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { expandDateRange, scrapeTimeline } from '../src/scraper.js';
+import { expandDateRange, scrapeTimeline } from '../src/archive/scraper.js';
 import {
   extractDateNewsItems,
   generateHundredYearsDigest,
   getOutputDir,
   locateDateNewsClips,
-} from '../src/summarizer.js';
-import { fileExists, logger, readJson, tryImportOptional } from '../src/utils.js';
-
-const xhsCardsMod = await tryImportOptional('../src/xhs-cards.js', import.meta.url);
-const generateXhsCards = xhsCardsMod?.generateXhsCards || null;
+} from '../src/archive/summarizer.js';
+import { fileExists, logger, readJson } from '../src/shared/utils.js';
 
 function getMonthRange(monthStr) {
   const m = /^(\d{4})-(\d{2})$/.exec(String(monthStr || '').trim());
@@ -93,14 +90,6 @@ async function processSingleDay(date, options) {
       await locateDateNewsClips(date, { onlySelected: true, force: options.forceClips });
     } catch (err) {
       logger.warn(`[${date}] 新闻块定位裁剪失败（已跳过）：${err.message}`);
-    }
-  }
-
-  if (generateXhsCards && !options.skipCards) {
-    try {
-      await generateXhsCards(date, { force: options.forceCards || Boolean(digestRes) });
-    } catch (err) {
-      logger.warn(`[${date}] 小红书卡片生成失败（已跳过）：${err.message}`);
     }
   }
 

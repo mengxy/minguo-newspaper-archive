@@ -4,7 +4,7 @@ import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
-import selectors from '../config/selectors.js';
+import selectors from '../../config/selectors.js';
 import {
   ensureDir,
   fileExists,
@@ -12,7 +12,7 @@ import {
   isDirectRun,
   logger,
   readJson,
-} from './utils.js';
+} from '../shared/utils.js';
 
 /**
  * 获取会话持久化文件路径（默认 ./auth/state.json）

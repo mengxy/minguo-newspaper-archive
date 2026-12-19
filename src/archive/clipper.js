@@ -10,13 +10,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { launchHeadlessBrowser } from './browser-launch.js';
+import { launchHeadlessBrowser } from '../shared/browser-launch.js';
 import { ensureEnhancedScan } from './image-enhance.js';
-import { ensureDir, fileExists, sanitizeFilename } from './utils.js';
+import { ensureDir, fileExists, sanitizeFilename } from '../shared/utils.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLIP_IMAGE_PY = path.resolve(__dirname, '../scripts/clip-image.py');
+const CLIP_IMAGE_PY = path.resolve(__dirname, '../../scripts/clip-image.py');
 
 let pillowAvailablePromise = null;
 

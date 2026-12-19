@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { parseArgs } from 'node:util';
-import selectors from '../config/selectors.js';
+import selectors from '../../config/selectors.js';
 import { scrapeTimeline } from './scraper.js';
 import { generateDailyBrief } from './summarizer.js';
 import {
@@ -8,7 +8,7 @@ import {
   logger,
   parseEditionsSpec,
   SessionExpiredError,
-} from './utils.js';
+} from '../shared/utils.js';
 
 function printHelp() {
   console.log(`

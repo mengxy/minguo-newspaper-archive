@@ -11,13 +11,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ensureDir, fileExists, sanitizeFilename } from './utils.js';
+import { ensureDir, fileExists, sanitizeFilename } from '../shared/utils.js';
 
 const execFileAsync = promisify(execFile);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PROJECT_ROOT = path.resolve(__dirname, '..');
+const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const ENHANCE_SCRIPT = path.join(PROJECT_ROOT, 'scripts', 'enhance-scan.py');
 const ENHANCE_VERSION = 'v1-B';
 

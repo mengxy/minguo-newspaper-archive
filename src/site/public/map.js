@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileExists, readJson } from '../utils.js';
+import { fileExists, readJson } from '../../shared/utils.js';
 import { extractDayMapEvents } from './map-geo.js';
 import { escapeHtml, getPublicSiteConfig } from './render.js';
 

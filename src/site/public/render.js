@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { buildXhsCoverPrompt } from '../cover-prompt.js';
 import { buildArticleShortId, buildArticleTitleSlug } from './d1-sync.js';
 import {
   fileExists,
@@ -9,8 +8,8 @@ import {
   getHundredYearsAgoDate,
   readJson,
   toMinguoDate,
-} from '../utils.js';
-import { ensureOptimizedClip, ensureOptimizedCover, ensureOptimizedMedia, ensureOptimizedXhsCard } from './media.js';
+} from '../../shared/utils.js';
+import { ensureOptimizedClip, ensureOptimizedMedia } from './media.js';
 
 function getTimelinePath() {
   return path.resolve(process.cwd(), process.env.TIMELINE_PATH || './data/timeline.json');
@@ -45,8 +44,6 @@ export function getPublicSiteConfig(overrides = {}) {
   const socialLinks = [
     { label: '关注 X (@bainianToday)', url: rawX.toLowerCase() === 'none' ? '' : rawX },
     { label: '小红书主页', url: (overrides.socialXhsUrl || process.env.PUBLIC_SOCIAL_XHS_URL || '').trim() },
-    { label: '微博主页', url: (overrides.socialWeiboUrl || process.env.PUBLIC_SOCIAL_WEIBO_URL || '').trim() },
-    { label: '即刻主页', url: (overrides.socialJikeUrl || process.env.PUBLIC_SOCIAL_JIKE_URL || '').trim() },
   ].filter((item) => item.url);
   return { siteUrl, siteName, socialLinks, githubUrl, cfWebAnalyticsToken };
 }
@@ -771,20 +768,6 @@ export async function loadPublicArchive(options = {}) {
     const { headline, candidateTitles, excerpt, contextMarkdown, bodyMarkdown, publishedAt } =
       parseDigestForPublic(digestMarkdown, fallbackTitle, fallbackDesc, fallbackPublishedAt);
 
-    const coverInfo = buildXhsCoverPrompt({
-      date,
-      minguoDate,
-      digestMarkdown,
-      headline,
-    });
-    const rawCoverPath = path.join(outputDir, `${date}_小红书头图.png`);
-    let optimizedCover = null;
-    if (await fileExists(rawCoverPath)) {
-      optimizedCover = await ensureOptimizedCover(rawCoverPath, date, cacheDir, mediaUrlPrefix).catch(
-        () => null
-      );
-    }
-
     const newsItems = [];
     const newsClips = [];
     const itemsJsonPath = path.join(outputDir, `${date}_新闻条目.json`);
@@ -859,45 +842,6 @@ export async function loadPublicArchive(options = {}) {
       }
     }
 
-    const xhsCards = [];
-    const xhsCardsManifestPath = path.join(outputDir, 'xhs-cards', date, 'cards.json');
-    if (await fileExists(xhsCardsManifestPath)) {
-      try {
-        const manifest = await readJson(xhsCardsManifestPath);
-        for (const c of manifest?.cards || []) {
-          if (!c?.card_file) continue;
-          const rawCardPath = path.join(outputDir, 'xhs-cards', date, c.card_file);
-          if (!(await fileExists(rawCardPath))) continue;
-          try {
-            const optCard = await ensureOptimizedXhsCard(
-              rawCardPath,
-              date,
-              c.card_file,
-              cacheDir,
-              mediaUrlPrefix
-            );
-            xhsCards.push({
-              index: Number(c.index) || xhsCards.length + 1,
-              item_id: c.item_id || '',
-              title: c.title || '',
-              paper_name: c.paper_name || '',
-              edition: c.edition || '第1版',
-              card_url: optCard.cardUrl,
-              card_path: optCard.cardPath,
-              card_filename: optCard.cardFilename,
-              width: optCard.width,
-              height: optCard.height,
-              bytes: optCard.bytes,
-            });
-          } catch {
-            // ignore failed card optimization
-          }
-        }
-      } catch {
-        // ignore invalid cards manifest
-      }
-    }
-
     // 封面优先挑选优先级最高报纸的第1版，内页仍包含全部报纸与版面
     const coverPaper =
       optimizedPapers.find((p) => p.edition_number === 1) || optimizedPapers[0];
@@ -914,12 +858,8 @@ export async function loadPublicArchive(options = {}) {
       digest_markdown: digestMarkdown,
       context_markdown: contextMarkdown,
       digest_body_markdown: bodyMarkdown,
-      xhs_cover_keywords: coverInfo.keywords,
-      xhs_cover_prompt: coverInfo.prompt,
-      xhs_cover_image: optimizedCover,
       news_items: newsItems,
       news_clips: newsClips,
-      xhs_cards: xhsCards,
       catalog_pages: catalogByDate.get(date)?.pages || [],
       catalog_articles: catalogByDate.get(date)?.articles || [],
       paper_names: paperNames,
@@ -1064,12 +1004,17 @@ a{color:inherit}
 .clip-card-img-wrap{appearance:none;border:none;background:#faf5ea;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px;margin:0;cursor:pointer;display:flex;align-items:center;justify-content:center;height:210px;width:100%;overflow:hidden}
 .clip-card-img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;display:block}
 .clip-card-foot{padding:8px 12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--sub)}
-.xhs-cards-details{margin-top:14px;width:100%;border-top:1px dashed var(--line);padding-top:10px}
-.xhs-cards-summary{font-size:13px;font-weight:600;color:var(--strong);cursor:pointer;user-select:none}
-.xhs-cards-strip{margin-top:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
-.xhs-card-item{background:var(--bg);border:1px solid var(--line);padding:6px;display:flex;flex-direction:column;gap:6px;font-size:11.5px;color:var(--sub)}
-.xhs-card-thumb{display:block;width:100%;height:auto;aspect-ratio:3/4;object-fit:cover;border:1px solid var(--line)}
-.xhs-card-dl{text-decoration:none;color:var(--red);font-weight:600;text-align:center}
+.hero-compact{display:flex;justify-content:space-between;align-items:center;gap:18px;background:var(--card);border:1px solid var(--line);padding:16px 20px;margin-top:14px}
+.hero-compact-main{min-width:0;flex:1}
+.hero-compact-title{margin:6px 0 8px;font-family:var(--serif);font-size:20px;line-height:1.38;color:var(--ink)}
+.hero-compact-title a{text-decoration:none;color:inherit}
+.hero-compact-title a:hover{color:var(--red)}
+.hero-compact-papers{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.hero-compact-papers a{text-decoration:none;font-size:12px;padding:3px 8px;background:var(--bg);border:1px solid var(--line);color:var(--sub)}
+.hero-compact-papers a:hover{border-color:var(--strong);color:var(--ink)}
+.hero-compact-thumb{flex:0 0 96px;border:1px solid var(--line);background:var(--bg);display:block;overflow:hidden}
+.hero-compact-thumb img{display:block;width:96px;height:auto;aspect-ratio:3/4;object-fit:cover;object-position:top center}
+@media(max-width:640px){.hero-compact{flex-direction:column;align-items:stretch}.hero-compact-thumb{display:none}}
 .scans-wrap{margin-top:26px}
 .paper-group{background:var(--card);border:1px solid var(--line);padding:18px 20px;margin-bottom:18px}
 .paper-group-title{margin:0 0 14px;font-family:var(--serif);font-size:20px;display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line);padding-bottom:8px}
@@ -1257,18 +1202,6 @@ function renderShareFollowCard(day, siteConfig) {
   if (!day) return { html: '', script: '' };
   const shareUrl = `${siteConfig.siteUrl}/day/${day.date}/`;
   const shareTitle = `${day.date}${day.minguo_date ? `（${day.minguo_date}）` : ''} ${day.headline}`;
-  const coverBoxHtml = day.xhs_cover_image
-    ? `<div class="share-cover-box"><img src="${escapeHtml(day.xhs_cover_image.coverUrl)}" alt="${escapeHtml(
-        day.date
-      )} 分享封面图" width="${day.xhs_cover_image.width}" height="${
-        day.xhs_cover_image.height
-      }" loading="lazy" decoding="async" /></div>`
-    : '';
-  const saveCoverBtn = day.xhs_cover_image
-    ? `<a class="share-pill" href="${escapeHtml(day.xhs_cover_image.coverUrl)}" download="${escapeHtml(
-        `${day.date}_百年前的今天_封面.webp`
-      )}">保存 3:4 分享封面</a>`
-    : '';
   const socialPills = (siteConfig.socialLinks || [])
     .map(
       (s) =>
@@ -1277,53 +1210,18 @@ function renderShareFollowCard(day, siteConfig) {
         )}</a>`
     )
     .join('');
-  const githubPill = siteConfig.githubUrl
-    ? `<a class="share-pill share-pill-gh" href="${escapeHtml(
-        siteConfig.githubUrl
-      )}" target="_blank" rel="noopener noreferrer">${GITHUB_ICON_SVG}<span>GitHub 开源 · Star</span></a>`
-    : '';
-
-  const xhsCardsHtml =
-    Array.isArray(day.xhs_cards) && day.xhs_cards.length > 0
-      ? `<details class="xhs-cards-details">
-          <summary class="xhs-cards-summary">🎴 展开查看 / 保存本期 3:4 小红书切片图文卡（${day.xhs_cards.length} 张）</summary>
-          <div class="xhs-cards-strip">
-            ${day.xhs_cards
-              .map(
-                (c, i) => `
-              <div class="xhs-card-item">
-                <a href="${escapeHtml(c.card_url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(c.title)}">
-                  <img class="xhs-card-thumb" src="${escapeHtml(c.card_url)}" alt="${escapeHtml(c.title)}" width="${c.width}" height="${c.height}" loading="lazy" decoding="async" />
-                </a>
-                <a class="xhs-card-dl" href="${escapeHtml(c.card_url)}" download="${escapeHtml(
-                  `${day.date}_card_${String(c.index || i + 1).padStart(2, '0')}.webp`
-                )}">↓ 下载图 ${c.index || i + 1}</a>
-              </div>
-            `
-              )
-              .join('')}
-          </div>
-        </details>`
-      : '';
 
   const html = `
     <section class="share-card" id="follow-share" aria-label="追更与分享">
-      ${coverBoxHtml}
       <div class="share-main">
         <h3 class="share-title">每天凌晨 00:00 同步更新「百年前的今天」</h3>
-        <p class="share-desc">收藏 <strong>bainian.today</strong> 每天来看百年前的老报头条${
-          day.xhs_cover_image ? '；手机端可直接长按或保存左侧 3:4 复古封面图分享到朋友圈或小红书。' : '，或一键复制链接分享给同好。'
-        }${
-          siteConfig.githubUrl ? '本站老报采集、AI 版面识读与建站代码已开源至 GitHub，欢迎 Star 支持。' : ''
-        }</p>
+        <p class="share-desc">收藏 <strong>bainian.today</strong> 每天来看百年前的老报头条，或订阅 RSS 与社媒更新。</p>
         <div class="share-actions">
           <button type="button" class="share-btn" id="pubShareBtn">一键分享本期</button>
-          ${saveCoverBtn}
           ${socialPills}
-          ${githubPill}
+          <a class="share-pill" href="/feed.xml">RSS 订阅</a>
         </div>
       </div>
-      ${xhsCardsHtml}
     </section>
   `;
 
@@ -1367,80 +1265,104 @@ export function renderHomePage(archive, overrides = {}) {
   const featured = archive.featuredDay;
   const allDates = archive.days.map((d) => d.date);
 
+  const mapWb = overrides.mapWorkbench || null;
   let heroHtml = `<div class="article-box"><p>暂无已发布的报刊归档。</p></div>`;
   if (featured) {
     const isToday100 = featured.date === archive.today100.isoDate;
     const cover = featured.cover;
-    heroHtml = `
-      <section class="hero" aria-label="百年前的今天焦点">
-        <div>
-          <div class="tag-row">
-            <span class="badge-red">${isToday100 ? '百年前的今天' : '精选历史当日'}</span>
-            <span class="date-mono">${escapeHtml(featured.date)}</span>
-            ${featured.minguo_date ? `<span class="badge-era">${escapeHtml(featured.minguo_date)}</span>` : ''}
-            ${featured.has_digest ? '<span class="badge-digest">深度汇总</span>' : ''}
+    if (mapWb) {
+      const paperLinks = featured.paper_names
+        .map(
+          (n) =>
+            `<a href="/day/${escapeHtml(featured.date)}/#paper-${escapeHtml(
+              encodeURIComponent(n)
+            )}">《${escapeHtml(n)}》</a>`
+        )
+        .join('');
+      heroHtml = `
+        <section class="hero-compact" aria-label="当日头版快览">
+          <div class="hero-compact-main">
+            <div class="tag-row">
+              <span class="badge-red">${isToday100 ? '百年前的今天' : '精选历史当日'}</span>
+              <span class="date-mono">${escapeHtml(featured.date)}</span>
+              ${featured.minguo_date ? `<span class="badge-era">${escapeHtml(featured.minguo_date)}</span>` : ''}
+              <span class="date-mono">${featured.paper_names.length} 报 · ${featured.papers.length} 版</span>
+            </div>
+            <h1 class="hero-compact-title"><a href="/day/${escapeHtml(featured.date)}/">${escapeHtml(
+              featured.headline
+            )}</a></h1>
+            <div class="hero-compact-papers">${paperLinks}</div>
           </div>
-          <h1 class="hero-title">${escapeHtml(featured.headline)}</h1>
-          <p class="hero-excerpt">${escapeHtml(featured.excerpt)}</p>
-          <div class="hero-meta">
-            收录报刊：${featured.paper_names.map((n) => `《${escapeHtml(n)}》`).join('、')} · 共 ${
-              featured.papers.length
-            } 个高清版面
+          <a class="hero-compact-thumb" href="/day/${escapeHtml(featured.date)}/" title="查看当日高清原报">
+            <img src="${escapeHtml(cover.thumb_url)}" alt="${escapeHtml(
+              featured.date
+            )}《${escapeHtml(cover.paper_name)}》${escapeHtml(cover.edition)}" width="${cover.thumb_width}" height="${
+              cover.thumb_height
+            }" fetchpriority="high" decoding="async" />
+          </a>
+        </section>
+      `;
+    } else {
+      heroHtml = `
+        <section class="hero" aria-label="百年前的今天焦点">
+          <div>
+            <div class="tag-row">
+              <span class="badge-red">${isToday100 ? '百年前的今天' : '精选历史当日'}</span>
+              <span class="date-mono">${escapeHtml(featured.date)}</span>
+              ${featured.minguo_date ? `<span class="badge-era">${escapeHtml(featured.minguo_date)}</span>` : ''}
+              ${featured.has_digest ? '<span class="badge-digest">深度汇总</span>' : ''}
+            </div>
+            <h1 class="hero-title">${escapeHtml(featured.headline)}</h1>
+            <p class="hero-excerpt">${escapeHtml(featured.excerpt)}</p>
+            <div class="hero-meta">
+              收录报刊：${featured.paper_names.map((n) => `《${escapeHtml(n)}》`).join('、')} · 共 ${
+                featured.papers.length
+              } 个高清版面
+            </div>
+            <div class="cta-row">
+              <a class="btn-read" href="/day/${escapeHtml(featured.date)}/">${
+                featured.has_digest ? '阅读完整新闻汇总 →' : '浏览当日报纸版面 →'
+              }</a>
+              ${
+                archive.stats.totalDays > 1
+                  ? `<a class="btn-sec" href="/archive/">浏览全部 ${archive.stats.totalDays} 期归档</a>`
+                  : `<a class="btn-sec" href="/day/${escapeHtml(featured.date)}/#scans">查看全部 ${featured.papers.length} 个原版影印</a>`
+              }
+            </div>
           </div>
-          <div class="cta-row">
-            <a class="btn-read" href="/day/${escapeHtml(featured.date)}/">${
-              featured.has_digest ? '阅读完整新闻汇总 →' : '浏览当日报纸版面 →'
-            }</a>
-            ${
-              archive.stats.totalDays > 1
-                ? `<a class="btn-sec" href="/archive/">浏览全部 ${archive.stats.totalDays} 期归档</a>`
-                : `<a class="btn-sec" href="/day/${escapeHtml(featured.date)}/#scans">查看全部 ${featured.papers.length} 个原版影印</a>`
-            }
-          </div>
-        </div>
-        <a class="hero-cover" href="/day/${escapeHtml(featured.date)}/">
-          <img src="${escapeHtml(cover.thumb_url)}" alt="${escapeHtml(
-            featured.date
-          )}《${escapeHtml(cover.paper_name)}》${escapeHtml(cover.edition)}" width="${cover.thumb_width}" height="${
-            cover.thumb_height
-          }" fetchpriority="high" decoding="async" />
-        </a>
-      </section>
-    `;
+          <a class="hero-cover" href="/day/${escapeHtml(featured.date)}/">
+            <img src="${escapeHtml(cover.thumb_url)}" alt="${escapeHtml(
+              featured.date
+            )}《${escapeHtml(cover.paper_name)}》${escapeHtml(cover.edition)}" width="${cover.thumb_width}" height="${
+              cover.thumb_height
+            }" fetchpriority="high" decoding="async" />
+          </a>
+        </section>
+      `;
+    }
   }
 
-  const yearPills = archive.years
-    .map(([yr, list]) => `<a class="year-pill" href="/archive/#y-${yr}">${yr}年 (${list.length})</a>`)
-    .join('');
-
-  const otherDigests = archive.days
-    .filter((d) => d.has_digest && (!featured || d.date !== featured.date))
-    .slice(0, 6);
-  const digestSectionHtml =
-    otherDigests.length > 0
-      ? `
-    <div class="sec-head">
-      <h2>每日新闻深度汇总</h2>
-      <a class="nav-link" href="/archive/#digests">全部含汇总期次 (${archive.stats.totalDigests}) →</a>
-    </div>
-    <section class="card-grid" aria-label="每日新闻深度汇总">${otherDigests.map(renderDayCardHtml).join('\n')}</section>
-  `
+  const yearStripHtml =
+    archive.years.length > 1
+      ? `<div class="year-strip" aria-label="按年份快速索引">${archive.years
+          .map(([yr, list]) => `<a class="year-pill" href="/archive/#y-${yr}">${yr}年 (${list.length})</a>`)
+          .join('')}</div>`
       : '';
 
-  const shownDates = new Set(otherDigests.map((d) => d.date));
-  if (featured) shownDates.add(featured.date);
-  const recentDays = archive.days.filter((d) => !shownDates.has(d.date)).slice(0, 12);
+  const recentDays = archive.days
+    .filter((d) => !featured || d.date !== featured.date)
+    .slice(0, 6);
 
   let lowerSectionHtml = '';
   if (recentDays.length > 0) {
     const cardsHtml = recentDays.map(renderDayCardHtml).join('\n');
     lowerSectionHtml = `
       <div class="sec-head">
-        <h2>历史原报影印典藏</h2>
-        <a class="nav-link" href="/archive/">查看全部 ${archive.stats.totalDays} 期 →</a>
+        <h2>最近往期</h2>
+        <a class="nav-link" href="/archive/">查看全部 ${archive.stats.totalDays} 期归档 →</a>
       </div>
-      <div class="year-strip" aria-label="按年份快速索引">${yearPills}</div>
-      <section class="card-grid" aria-label="历史报刊影印卡片">${cardsHtml}</section>
+      ${yearStripHtml}
+      <section class="card-grid" aria-label="最近往期报刊">${cardsHtml}</section>
     `;
   } else if (featured) {
     const byPaper = new Map();
@@ -1484,17 +1406,11 @@ export function renderHomePage(archive, overrides = {}) {
   }
 
   const shareFollow = renderShareFollowCard(featured, siteConfig);
-  const mapWb = overrides.mapWorkbench || null;
   const mapSectionHtml = mapWb ? `<style>${mapWb.css}</style>${mapWb.html}` : '';
 
   const contentHtml = `
     ${mapSectionHtml}
-    <div class="sec-head" style="margin-top:26px">
-      <h2>今日焦点与原报头版快览</h2>
-      ${featured ? `<a class="nav-link" href="/day/${escapeHtml(featured.date)}/">进入阅读完整版 →</a>` : ''}
-    </div>
     ${heroHtml}
-    ${digestSectionHtml}
     ${lowerSectionHtml}
     ${shareFollow.html}
   `;
@@ -2468,12 +2384,6 @@ export function renderSitemapXml(archive, overrides = {}) {
           title: `${d.date} 《${p.paper_name}》 ${p.edition}`,
         });
       }
-      if (d.xhs_cover_image?.coverUrl && !seenImg.has(d.xhs_cover_image.coverUrl)) {
-        images.push({
-          loc: `${siteUrl}${d.xhs_cover_image.coverUrl}`,
-          title: `${d.date} ${d.headline} 复古封面`,
-        });
-      }
       return {
         loc: `${siteUrl}/day/${d.date}/`,
         lastmod: (d.published_at || d.scraped_at || `${d.date}T00:00:00Z`).slice(0, 10),
@@ -2505,35 +2415,26 @@ export function renderSitemapXml(archive, overrides = {}) {
 
 export function renderRobotsTxt(overrides = {}) {
   const { siteUrl } = getPublicSiteConfig(overrides);
+  const agents = [
+    'OAI-SearchBot',
+    'ChatGPT-User',
+    'PerplexityBot',
+    'Claude-SearchBot',
+    'Google-Extended',
+    'Applebot-Extended',
+    'Baiduspider',
+    'bingbot',
+    '*',
+  ];
+  const blocks = agents.flatMap((ua) => [
+    `User-agent: ${ua}`,
+    'Allow: /',
+    'Disallow: /search?',
+    '',
+  ]);
   return [
-    '# AI Search & Answer Engine Crawlers (explicitly allowed)',
-    'User-agent: OAI-SearchBot',
-    'Allow: /',
-    '',
-    'User-agent: ChatGPT-User',
-    'Allow: /',
-    '',
-    'User-agent: PerplexityBot',
-    'Allow: /',
-    '',
-    'User-agent: Claude-SearchBot',
-    'Allow: /',
-    '',
-    'User-agent: Google-Extended',
-    'Allow: /',
-    '',
-    'User-agent: Applebot-Extended',
-    'Allow: /',
-    '',
-    'User-agent: Baiduspider',
-    'Allow: /',
-    '',
-    'User-agent: bingbot',
-    'Allow: /',
-    '',
-    'User-agent: *',
-    'Allow: /',
-    '',
+    '# AI Search & Answer Engine Crawlers (explicitly allowed; dynamic search query params disallowed)',
+    ...blocks,
     `# LLMs Index: ${siteUrl}/llms.txt`,
     `Sitemap: ${siteUrl}/sitemap.xml`,
     '',
@@ -2670,11 +2571,6 @@ export function buildDayDigestJson(day, siteConfig) {
     published_at: day.published_at || day.scraped_at,
     article_url: `${siteUrl}/day/${day.date}/`,
     digest_json_url: `${siteUrl}/day/${day.date}/digest.json`,
-    xhs_cover_keywords: Array.isArray(day.xhs_cover_keywords) ? day.xhs_cover_keywords : [],
-    xhs_cover_prompt: day.xhs_cover_prompt || '',
-    xhs_cover_image_url: day.xhs_cover_image
-      ? toAbsoluteUrl(siteUrl, day.xhs_cover_image.coverUrl)
-      : '',
     paper_names: day.paper_names,
     digest_markdown: day.digest_markdown || '',
     background_context: day.context_markdown || '',
@@ -2706,18 +2602,6 @@ export function buildDayDigestJson(day, siteConfig) {
             width: s.width,
             height: s.height,
           })),
-        }))
-      : [],
-    xhs_cards: Array.isArray(day.xhs_cards)
-      ? day.xhs_cards.map((c) => ({
-          index: c.index,
-          item_id: c.item_id,
-          title: c.title,
-          paper_name: c.paper_name,
-          edition: c.edition,
-          card_url: toAbsoluteUrl(siteUrl, c.card_url),
-          width: c.width,
-          height: c.height,
         }))
       : [],
   };

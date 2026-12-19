@@ -1,3 +1,6 @@
+import { Converter } from 'opencc-js/t2cn';
+
+let simplify;
 const CANONICAL_ORIGIN = 'https://bainian.today';
 const SITE_NAME = '百年前的今天';
 const SITEMAP_PAGE_SIZE = 10000;
@@ -70,7 +73,8 @@ function safeJsonLd(obj) {
 }
 
 export function buildCjkFtsQuery(rawQuery) {
-  const parts = String(rawQuery || '')
+  simplify ??= Converter({ from: 't', to: 'cn' });
+  const parts = simplify(String(rawQuery || ''))
     .trim()
     .split(/\s+/)
     .filter(Boolean);
@@ -398,19 +402,85 @@ function renderNotFoundHtml(message = '未找到对应的民国报刊档案条�
   });
 }
 
+export function isD1QuotaError(err) {
+  const msg = String(err?.message || err || '');
+  return /exceeded.*limit|code:\s*7500|D1_ERROR.*7500|daily row read/i.test(msg);
+}
+
+export function renderArchiveUnavailableResponse(request, err) {
+  const url = new URL(request.url);
+  const quotaExceeded = isD1QuotaError(err);
+  const hint = quotaExceeded
+    ? '今日档案库免费查询额度已用完，将于次日 08:00（UTC 00:00）自动恢复。期间首页左图右史、往期目录与每日要闻静态页均可正常浏览。'
+    : '档案检索服务暂时不可用，请稍后重试。期间首页左图右史、往期目录与每日要闻静态页均可正常浏览。';
+
+  if (url.pathname.startsWith('/api/')) {
+    return new Response(
+      JSON.stringify({
+        error: quotaExceeded ? 'd1_daily_quota_exceeded' : 'archive_temporarily_unavailable',
+        message: hint,
+      }),
+      {
+        status: 503,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Retry-After': quotaExceeded ? '3600' : '60',
+          'Access-Control-Allow-Origin': '*',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      }
+    );
+  }
+
+  const html = renderShell({
+    title: `档案检索暂时繁忙 - ${SITE_NAME}`,
+    description: hint,
+    canonicalPath: url.pathname,
+    robots: 'noindex, nofollow',
+    activeNav: url.pathname.startsWith('/search') ? 'search' : 'archive',
+    contentHtml: `<section class="card">
+      <h1 class="article-h1">档案检索暂时繁忙（503）</h1>
+      <p style="margin:0 0 16px">${escapeHtml(hint)}</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn-primary" href="/">返回首页（左图右史）</a>
+        <a class="btn-ghost" href="/archive/">浏览往期目录</a>
+      </div>
+    </section>`,
+  });
+
+  return new Response(html, {
+    status: 503,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Retry-After': quotaExceeded ? '3600' : '60',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+    },
+  });
+}
+
 /**
  * 1. 单条历史档案独立永久页：/article/<short_id>/<title_slug>/
  */
 async function handleArticlePage(db, lookupId, url) {
+  // Worker 默认 UTC，按北京时间换日，闰日回退到目标年份二月底。
+  const today = new Date(Date.now() + 8 * 3600_000);
+  const month = today.getUTCMonth();
+  today.setUTCFullYear(today.getUTCFullYear() - 100);
+  if (today.getUTCMonth() !== month) today.setUTCDate(0);
+  const publicUntil = today.toISOString().slice(0, 10);
   const article = await db
     .prepare(
       `SELECT a.*, p.view_url, p.image_width, p.image_height
        FROM articles a
        LEFT JOIN pages p ON p.page_key = a.page_key
-       WHERE a.short_id = ? OR a.article_id = ?
+       WHERE (a.short_id = ? OR a.article_id = ?)
+         AND a.paper_date <= ?
        LIMIT 1`
     )
-    .bind(lookupId, lookupId)
+    .bind(lookupId, lookupId, publicUntil)
     .first();
 
   if (!article) {
@@ -511,7 +581,7 @@ async function handleArticlePage(db, lookupId, url) {
   const renderEntityChips = (label, list) => {
     if (!list.length) return '';
     return `<div><span class="meta-label">${label}</span><div class="chip-list">${list
-      .map((name) => `<a class="chip" href="/search?q=${encodeURIComponent(name)}">${escapeHtml(name)}</a>`)
+      .map((name) => `<a class="chip" rel="nofollow" href="/search?q=${encodeURIComponent(name)}">${escapeHtml(name)}</a>`)
       .join('')}</div></div>`;
   };
 
@@ -757,7 +827,7 @@ async function handleEditionPage(db, paperDate, paperSlug, editionNumber) {
         ${
           entityList.length
             ? `<div class="chip-list" style="margin-bottom:6px">${entityList
-                .map((e) => `<a class="chip" href="/search?q=${encodeURIComponent(e)}">${escapeHtml(e)}</a>`)
+                .map((e) => `<a class="chip" rel="nofollow" href="/search?q=${encodeURIComponent(e)}">${escapeHtml(e)}</a>`)
                 .join('')}</div>`
             : ''
         }
@@ -908,7 +978,8 @@ async function handleEditionPage(db, paperDate, paperSlug, editionNumber) {
     document.getElementById('typeFilter').addEventListener('change',applyFilter);
     document.getElementById('kwFilter').addEventListener('input',applyFilter);
     if(location.hash && location.hash.indexOf('#a-')===0){
-      var hid=decodeURIComponent(location.hash.slice(3));
+      var hid;
+      try { hid=decodeURIComponent(location.hash.slice(3)); } catch { return; }
       if(hid) activate(hid,{scrollCard:true,scrollImage:true});
     }
   })();</script>`;
@@ -928,38 +999,86 @@ async function handleEditionPage(db, paperDate, paperSlug, editionNumber) {
   );
 }
 
+let cachedSearchMeta = null;
+let cachedSearchMetaAt = 0;
+const SEARCH_META_TTL_MS = 10 * 60 * 1000;
+
+async function loadStaticSearchMeta(env, origin) {
+  if (!env?.ASSETS || typeof env.ASSETS.fetch !== 'function') return null;
+  const now = Date.now();
+  if (cachedSearchMeta && now - cachedSearchMetaAt < SEARCH_META_TTL_MS) {
+    return cachedSearchMeta;
+  }
+  try {
+    const res = await env.ASSETS.fetch(new Request(`${origin}/search-meta.json`, { method: 'GET' }));
+    if (!res || !res.ok) return null;
+    const text = await res.text();
+    const data = safeJsonParse(text, null);
+    if (!data || !Array.isArray(data.papers)) return null;
+    cachedSearchMeta = {
+      stats: data.stats || null,
+      papers: data.papers,
+      hotEntities: Array.isArray(data.hotEntities) ? data.hotEntities : [],
+    };
+    cachedSearchMetaAt = now;
+    return cachedSearchMeta;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 3. 跨日全文检索：/search
  */
-async function handleSearchPage(db, url) {
+async function handleSearchPage(db, url, env) {
   const q = (url.searchParams.get('q') || '').trim();
   const paper = (url.searchParams.get('paper') || '').trim();
   const category = (url.searchParams.get('category') || '').trim();
   const articleType = (url.searchParams.get('type') || '').trim();
-  const pageNum = Math.max(1, Number(url.searchParams.get('page') || 1) || 1);
+  const pageNum = Math.min(40, Math.max(1, Number(url.searchParams.get('page') || 1) || 1));
   const pageSize = 25;
   const offset = (pageNum - 1) * pageSize;
 
-  const [statsRow, papersRes, hotEntitiesRes] = await Promise.all([
-    db.prepare(`SELECT COUNT(*) AS total, COUNT(DISTINCT paper_date) AS days, MIN(paper_date) AS min_date, MAX(paper_date) AS max_date FROM articles`).first(),
-    db.prepare(`SELECT DISTINCT paper_name FROM articles ORDER BY paper_name ASC`).all(),
-    db
-      .prepare(
-        `SELECT entity_name, COUNT(*) AS cnt
-         FROM article_entities
-         GROUP BY entity_name
-         ORDER BY cnt DESC
-         LIMIT 24`
-      )
-      .all(),
-  ]);
+  const hasFilter = Boolean(q || paper || category || articleType);
+  const staticMeta = await loadStaticSearchMeta(env, url.origin);
 
-  const paperOptions = (papersRes?.results || []).map((r) => r.paper_name);
-  const hotEntities = hotEntitiesRes?.results || [];
+  let statsRow = staticMeta?.stats || null;
+  let paperOptions = staticMeta?.papers || null;
+  let hotEntities = staticMeta?.hotEntities || null;
+
+  if (!paperOptions) {
+    const papersRes = await db.prepare(`SELECT DISTINCT paper_name FROM pages ORDER BY paper_name ASC`).all();
+    paperOptions = (papersRes?.results || []).map((r) => r.paper_name);
+  }
+
+  if (!hasFilter && (!statsRow || !hotEntities)) {
+    const [d1Stats, d1Hot] = await Promise.all([
+      statsRow
+        ? Promise.resolve(statsRow)
+        : db
+            .prepare(
+              `SELECT COUNT(*) AS total, COUNT(DISTINCT paper_date) AS days, MIN(paper_date) AS min_date, MAX(paper_date) AS max_date FROM articles`
+            )
+            .first(),
+      hotEntities
+        ? Promise.resolve({ results: hotEntities })
+        : db
+            .prepare(
+              `SELECT entity_name, COUNT(*) AS cnt
+               FROM article_entities
+               GROUP BY entity_name
+               ORDER BY cnt DESC
+               LIMIT 24`
+            )
+            .all(),
+    ]);
+    statsRow = d1Stats;
+    hotEntities = d1Hot?.results || [];
+  }
+  hotEntities = hotEntities || [];
 
   let results = [];
   let totalMatches = 0;
-  const hasFilter = Boolean(q || paper || category || articleType);
 
   if (hasFilter) {
     const ftsQuery = q ? buildCjkFtsQuery(q) : '';
@@ -999,7 +1118,7 @@ async function handleSearchPage(db, url) {
            FROM articles_fts f
            JOIN articles a ON a.article_id = f.article_id
            WHERE articles_fts MATCH ? ${whereSql}
-           ORDER BY bm25(articles_fts, 10.0, 5.0, 1.0, 4.0), a.paper_date DESC
+           ORDER BY bm25(articles_fts, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 5.0, 1.0, 4.0), a.paper_date DESC
            LIMIT ? OFFSET ?`
         )
         .bind(ftsQuery, ...binds, pageSize, offset)
@@ -1073,7 +1192,7 @@ async function handleSearchPage(db, url) {
         <div class="chip-list">${hotEntities
           .map(
             (e) =>
-              `<a class="chip" href="/search?q=${encodeURIComponent(e.entity_name)}">${escapeHtml(e.entity_name)} (${escapeHtml(
+              `<a class="chip" rel="nofollow" href="/search?q=${encodeURIComponent(e.entity_name)}">${escapeHtml(e.entity_name)} (${escapeHtml(
                 e.cnt
               )})</a>`
           )
@@ -1227,7 +1346,13 @@ export async function handleArchiveRequest(request, env) {
   // 1. 单条档案独立页：/article/<short_id>/<title_slug>/（兼容 /article/<id>/ 自动 301 到带标题的规范路径）
   const articleMatch = /^\/article\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname);
   if (articleMatch) {
-    const lookupId = decodeURIComponent(articleMatch[1]);
+    let lookupId;
+    try {
+      lookupId = decodeURIComponent(articleMatch[1]);
+      if (articleMatch[2]) decodeURIComponent(articleMatch[2]);
+    } catch {
+      return new Response('Bad Request', { status: 400 });
+    }
     return handleArticlePage(db, lookupId, url);
   }
 
@@ -1242,7 +1367,7 @@ export async function handleArchiveRequest(request, env) {
 
   // 3. 跨日全文检索：/search
   if (pathname === '/search' || pathname === '/search/') {
-    return handleSearchPage(db, url);
+    return handleSearchPage(db, url, env);
   }
 
   // 4. 动态 Sitemap 体系

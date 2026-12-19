@@ -1,9 +1,9 @@
 import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import selectors from '../config/selectors.js';
+import selectors from '../../config/selectors.js';
 import { ensureAuthStateExists, isSessionExpired } from './auth.js';
-import { launchHeadlessBrowser } from './browser-launch.js';
+import { launchHeadlessBrowser } from '../shared/browser-launch.js';
 import {
   ArchiveNotFoundError,
   detectImageFormat,
@@ -20,7 +20,7 @@ import {
   toMinguoDate,
   withRetry,
   writeJsonAtomic,
-} from './utils.js';
+} from '../shared/utils.js';
 
 function getTimelinePath() {
   return path.resolve(process.cwd(), process.env.TIMELINE_PATH || './data/timeline.json');

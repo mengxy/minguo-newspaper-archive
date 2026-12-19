@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { ensureEnhancedScan } from '../image-enhance.js';
-import { ensureDir, fileExists } from '../utils.js';
+import { ensureEnhancedScan } from '../../archive/image-enhance.js';
+import { ensureDir, fileExists } from '../../shared/utils.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -248,37 +248,6 @@ export async function ensureOptimizedMedia(
 }
 
 /**
- * 将当日小红书 3:4 封面图 (PNG) 增量转为轻量 WebP（存入 cacheDir/cover/）
- */
-export async function ensureOptimizedCover(
-  sourcePath,
-  date,
-  cacheDir,
-  mediaUrlPrefix = '/media'
-) {
-  const sourceStat = await fs.stat(sourcePath);
-  const coverDir = path.join(cacheDir, 'cover');
-  const stem = `${date}_xhs_cover`;
-  const variant = await generateVariant({
-    sourcePath,
-    sourceMtimeMs: sourceStat.mtimeMs,
-    destStemPath: path.join(coverDir, stem),
-    targetWidth: 1200,
-    quality: 88,
-  });
-  const coverFilename = path.basename(variant.filePath);
-  const prefix = mediaUrlPrefix.replace(/\/+$/, '');
-  return {
-    coverPath: variant.filePath,
-    coverFilename,
-    coverUrl: `${prefix}/cover/${encodeURIComponent(coverFilename)}`,
-    width: variant.dims?.width || 1200,
-    height: variant.dims?.height || 1600,
-    bytes: variant.bytes,
-  };
-}
-
-/**
  * 将单条新闻块裁剪原图增量转为 WebP（不放大已有小图，存入 cacheDir/clips/<date>/）
  */
 export async function ensureOptimizedClip(
@@ -307,39 +276,6 @@ export async function ensureOptimizedClip(
     clipUrl: `${prefix}/clips/${encodeURIComponent(date)}/${encodeURIComponent(outFilename)}`,
     width: variant.dims?.width || 600,
     height: variant.dims?.height || 600,
-    bytes: variant.bytes,
-  };
-}
-
-/**
- * 将小红书 3:4 切片图文卡 (PNG) 增量转为 WebP（存入 cacheDir/xhs-cards/<date>/）
- */
-export async function ensureOptimizedXhsCard(
-  sourcePath,
-  date,
-  cardFilename,
-  cacheDir,
-  mediaUrlPrefix = '/media'
-) {
-  const sourceStat = await fs.stat(sourcePath);
-  const stem = path.basename(cardFilename, path.extname(cardFilename));
-  const cardDir = path.join(cacheDir, 'xhs-cards', date);
-  const variant = await generateVariant({
-    sourcePath,
-    sourceMtimeMs: sourceStat.mtimeMs,
-    destStemPath: path.join(cardDir, stem),
-    targetWidth: 1200,
-    quality: 86,
-    noUpscale: true,
-  });
-  const outFilename = path.basename(variant.filePath);
-  const prefix = mediaUrlPrefix.replace(/\/+$/, '');
-  return {
-    cardPath: variant.filePath,
-    cardFilename: outFilename,
-    cardUrl: `${prefix}/xhs-cards/${encodeURIComponent(date)}/${encodeURIComponent(outFilename)}`,
-    width: variant.dims?.width || 1200,
-    height: variant.dims?.height || 1600,
     bytes: variant.bytes,
   };
 }

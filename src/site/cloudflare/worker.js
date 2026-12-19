@@ -1,4 +1,4 @@
-import { handleArchiveRequest } from './archive-routes.js';
+import { handleArchiveRequest, renderArchiveUnavailableResponse } from './archive-routes.js';
 
 const CANONICAL_ORIGIN = 'https://bainian.today';
 
@@ -6,10 +6,14 @@ function isPublicCatalogApi(pathname) {
   return pathname.startsWith('/api/catalog/');
 }
 
+function isStaticSitemapPath(pathname) {
+  return pathname === '/sitemap.xml' || pathname === '/sitemap-pages.xml' || /^\/sitemap-articles-\d+\.xml$/.test(pathname);
+}
+
 /**
  * Cloudflare Worker 边缘入口（搭配 Workers Static Assets + D1 结构化档案库）。
- * - 静态资源与日页由 Static Assets 边缘分发；
- * - /article/<id>/、/day/<date>/<paper>/<ed>/、/search、动态 /sitemap*.xml 由 D1 SSR + 边缘缓存响应。
+ * - 静态资源、日页与构建期导出的 Sitemap / search-meta.json 由 Static Assets 边缘分发（零 D1 行读取）；
+ * - /article/<id>/、/day/<date>/<paper>/<ed>/、/search 由 D1 SSR + 边缘缓存响应，异常时优雅降级 503。
  */
 export default {
   async fetch(request, env, ctx) {
@@ -34,7 +38,16 @@ export default {
       });
     }
 
-    // 3. 动态档案库 SSR 与动态 Sitemap（带 Cloudflare Edge Cache）
+    // 2.5 Sitemap 优先走构建期静态文件（避免爬虫高频抓取消耗 D1 每日读取额度）
+    if (env?.ASSETS && isStaticSitemapPath(url.pathname) && (request.method === 'GET' || request.method === 'HEAD')) {
+      const staticSitemap = await env.ASSETS.fetch(request);
+      const ct = (staticSitemap.headers.get('content-type') || '').toLowerCase();
+      if (staticSitemap.ok && ct.includes('xml')) {
+        return staticSitemap;
+      }
+    }
+
+    // 3. 动态档案库 SSR 与回退 Sitemap（带 Cloudflare Edge Cache + 异常 503 降级）
     if (env?.ARCHIVE_DB) {
       const cache = typeof caches !== 'undefined' ? caches.default : null;
       const cacheKey = new Request(url.toString(), { method: 'GET' });
@@ -43,7 +56,14 @@ export default {
         if (cached) return cached;
       }
 
-      const archiveResp = await handleArchiveRequest(request, env);
+      let archiveResp = null;
+      try {
+        archiveResp = await handleArchiveRequest(request, env);
+      } catch (err) {
+        console.error('[archive-worker] D1 request failed:', url.pathname, err?.message || err);
+        return renderArchiveUnavailableResponse(request, err);
+      }
+
       if (archiveResp) {
         if (cache && request.method === 'GET' && archiveResp.status === 200) {
           const putPromise = cache.put(cacheKey, archiveResp.clone());

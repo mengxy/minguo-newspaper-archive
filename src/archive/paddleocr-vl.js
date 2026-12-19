@@ -4,11 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { logger } from './utils.js';
+import { logger } from '../shared/utils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const WORKER_SCRIPT_PATH = path.resolve(__dirname, '../scripts/paddleocr-vl-ocr.py');
+const WORKER_SCRIPT_PATH = path.resolve(__dirname, '../../scripts/paddleocr-vl-ocr.py');
 
 function firstExistingPath(candidates) {
   for (const p of candidates) {

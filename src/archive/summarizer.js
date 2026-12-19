@@ -16,7 +16,6 @@ import {
   renderRegionOverlay,
 } from './clipper.js';
 import { ensureEnhancedScan } from './image-enhance.js';
-import { buildXhsCoverPrompt, extractCoverKeywords } from './cover-prompt.js';
 import { runKnowledgeAnchoredExtraction } from './knowledge.js';
 import {
   getPageLayoutCachePath,
@@ -34,13 +33,9 @@ import {
   logger,
   readJson,
   sanitizeFilename,
-  tryImportOptional,
   withRetry,
   writeJsonAtomic,
-} from './utils.js';
-
-const coverGeneratorMod = await tryImportOptional('./cover-generator.js', import.meta.url);
-const generateXhsCover = coverGeneratorMod?.generateXhsCover || null;
+} from '../shared/utils.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -3056,20 +3051,7 @@ export async function saveManualHundredYearsDigest(date, markdownContent, option
   await fs.writeFile(markdownPath, fullContent, 'utf-8');
   logger.success(`《百年前的今天》手动采纳汇总稿已保存至：${markdownPath}`);
 
-  let xhsCover = null;
-  if (generateXhsCover) {
-    try {
-      xhsCover = await generateXhsCover(date, {
-        digestMarkdown: fullContent,
-        force: true,
-        promptOnly: Boolean(options.skipCoverImage),
-      });
-    } catch (err) {
-      logger.warn(`自动生成小红书封面头图失败（汇总稿已保存）：${err.message}`);
-    }
-  }
-
-  return { markdownPath, content: fullContent, xhsCover };
+  return { markdownPath, content: fullContent, xhsCover: null };
 }
 
 async function buildRecentDigestsHint(targetDate, outputDir, lookbackCount = 3) {
@@ -3093,9 +3075,8 @@ async function buildRecentDigestsHint(targetDate, outputDir, lookbackCount = 3) 
       /^#{1,4}\s*.*备选.*标题[^\r\n]*\r?\n+1\.\s*(?:\*\*)?([^\r\n*]+)(?:\*\*)?/m.exec(md) ||
       /^\s*1\.\s+\*\*《?([^*\r\n》]+?)》?\*\*/m.exec(md);
     const title = titleMatch ? titleMatch[1].replace(/^《|》$/g, '').trim() : '';
-    const kws = extractCoverKeywords(md, title);
-    if (title || kws.length) {
-      hints.push(`- ${prevDate}：主标题「${title || '无'}」，封面关键词「${kws.join(' · ')}」`);
+    if (title) {
+      hints.push(`- ${prevDate}：主标题「${title}」`);
     }
   }
 
@@ -3339,40 +3320,13 @@ export async function generateHundredYearsDigest(date, options = {}) {
     .join('\n');
 
   let markdownPath = null;
-  let xhsCover = null;
+  const xhsCover = null;
   if (!previewOnly) {
     await ensureDir(outputDir);
     markdownPath = path.join(outputDir, `${date}_百年前的今天_汇总稿.md`);
     await fs.writeFile(markdownPath, fullMarkdown, 'utf-8');
     logger.success(`《百年前的今天》汇总稿已保存至：${markdownPath}`);
-    if (generateXhsCover) {
-      try {
-        xhsCover = await generateXhsCover(date, {
-          digestMarkdown: fullMarkdown,
-          force: true,
-          promptOnly: Boolean(options.skipCoverImage),
-        });
-      } catch (err) {
-        logger.warn(`自动生成小红书封面头图失败（汇总稿已保存）：${err.message}`);
-        xhsCover = buildXhsCoverPrompt({
-          date,
-          minguoDate: meta.minguo_date || '',
-          digestMarkdown: fullMarkdown,
-        });
-      }
-    } else {
-      xhsCover = buildXhsCoverPrompt({
-        date,
-        minguoDate: meta.minguo_date || '',
-        digestMarkdown: fullMarkdown,
-      });
-    }
   } else {
-    xhsCover = buildXhsCoverPrompt({
-      date,
-      minguoDate: meta.minguo_date || '',
-      digestMarkdown: fullMarkdown,
-    });
     logger.success(`Prompt 测试预览完成（耗时 ${(elapsedMs / 1000).toFixed(1)}s，未覆盖正式稿）`);
   }
 

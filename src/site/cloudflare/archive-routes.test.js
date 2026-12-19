@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
-import { tokenizeForCjkFts } from '../archive-db.js';
+import { tokenizeForCjkFts } from '../../archive/archive-db.js';
 import worker from './worker.js';
 
 /**
@@ -117,6 +117,7 @@ async function createMockD1() {
   );
 
   return {
+    exec: (sql) => db.exec(sql),
     prepare(sql) {
       let args = [];
       const stmt = db.prepare(sql);
@@ -148,7 +149,46 @@ function createEnv(d1) {
 }
 
 describe('Cloudflare Worker archive SSR & SEO routes', () => {
-  it('renders /article/<short_id>/<title_slug>/ with NewsArticle JSON-LD, expanded joined OCR and 301 canonicalization', async () => {
+  it('rejects malformed path segments before querying D1', async () => {
+    const env = createEnv({ prepare() { assert.fail('unexpected D1 query'); } });
+    for (const path of ['%', '%E0%A4', 'art_test_001/%ZZ']) {
+      const res = await worker.fetch(new Request(`https://bainian.today/article/${path}/`), env);
+      assert.equal(res.status, 400);
+    }
+  });
+
+  it('checks the stored date before either ID can redirect, at Beijing midnight', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-17T15:59:59Z') });
+    const env = createEnv(await createMockD1());
+    for (const id of ['art_test_001', '1926-12-18-dagongbao-2-a001']) {
+      const res = await worker.fetch(new Request(`https://bainian.today/article/${id}/`), env);
+      assert.equal(res.status, 404);
+      assert.equal(res.headers.get('location'), null);
+      assert.doesNotMatch(await res.text(), /奉军备战河南/);
+    }
+    t.mock.timers.tick(1000);
+    const res = await worker.fetch(new Request('https://bainian.today/article/art_test_001/'), env);
+    assert.equal(res.status, 301);
+  });
+
+  it('matches traditional queries and ranks title > summary > entities > OCR', async () => {
+    const db = await createMockD1();
+    const env = createEnv(db);
+    const columns = ['title_fts', 'summary_fts', 'entities_fts', 'raw_text_fts'];
+    for (let i = 1; i < columns.length; i++) {
+      db.exec(`UPDATE articles_fts SET title_fts='', summary_fts='', entities_fts='', raw_text_fts='';
+               UPDATE articles_fts SET ${columns[i]}='孙传 传芳' WHERE article_id='art_test_001';
+               UPDATE articles_fts SET ${columns[i - 1]}='孙传 传芳' WHERE article_id='art_test_002';`);
+      const res = await worker.fetch(new Request('https://bainian.today/search?q=孫傳芳'), env);
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      assert.match(html, /value="孫傳芳"/);
+      assert.match(html, /新华商业储蓄银行京津分行广告[\s\S]*奉军备战河南/);
+    }
+  });
+
+  it('renders /article/<short_id>/<title_slug>/ with NewsArticle JSON-LD, expanded joined OCR and 301 canonicalization', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-18T00:00:00Z') });
     const env = createEnv(await createMockD1());
 
     const redir = await worker.fetch(new Request('https://bainian.today/article/art_test_001/'), env);
@@ -210,5 +250,61 @@ describe('Cloudflare Worker archive SSR & SEO routes', () => {
     const artXml = await artRes.text();
     assert.match(artXml, /https:\/\/bainian\.today\/article\/1926-12-18-dagongbao-2-a001\//);
     assert.match(artXml, /https:\/\/bainian\.today\/article\/1926-12-18-dagongbao-2-a002\//);
+  });
+
+  it('uses static /search-meta.json & static sitemap without touching D1, and degrades gracefully to 503 on D1 quota errors', async () => {
+    const quotaD1 = {
+      prepare() {
+        throw new Error('D1_ERROR: Your account has exceeded D1 free tier daily row read limit [code: 7500]');
+      },
+    };
+    const staticAssets = {
+      async fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === '/search-meta.json') {
+          return new Response(
+            JSON.stringify({
+              stats: { total: 7827, days: 20, min_date: '1926-11-29', max_date: '1926-12-18' },
+              papers: ['大公报', '申报'],
+              hotEntities: [{ entity_name: '张作霖', cnt: 120 }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } }
+          );
+        }
+        if (u.pathname === '/sitemap.xml') {
+          return new Response('<?xml version="1.0"?><sitemapindex></sitemapindex>', {
+            status: 200,
+            headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+          });
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    };
+
+    const env = { ARCHIVE_DB: quotaD1, ASSETS: staticAssets };
+
+    // /search 首页零 D1 查询，即使 D1 限额也正常返回 200
+    const searchHome = await worker.fetch(new Request('https://bainian.today/search'), env);
+    assert.equal(searchHome.status, 200);
+    const homeHtml = await searchHome.text();
+    assert.match(homeHtml, /7827/);
+    assert.match(homeHtml, /rel="nofollow" href="\/search\?q=%E5%BC%A0%E4%BD%9C%E9%9C%96"/);
+
+    // /sitemap.xml 走静态资产，零 D1 查询
+    const smRes = await worker.fetch(new Request('https://bainian.today/sitemap.xml'), env);
+    assert.equal(smRes.status, 200);
+    assert.match(await smRes.text(), /<sitemapindex>/);
+
+    // /search?q=... 命中 D1 限额时返回友好 503，不抛未捕获异常
+    const searchQuery = await worker.fetch(new Request('https://bainian.today/search?q=%E5%A5%89%E5%86%9B'), env);
+    assert.equal(searchQuery.status, 503);
+    assert.equal(searchQuery.headers.get('cache-control'), 'no-store');
+    assert.match(await searchQuery.text(), /UTC 00:00/);
+
+    // /api/catalog/* 命中 D1 限额时返回 503 JSON
+    const apiRes = await worker.fetch(new Request('https://bainian.today/api/catalog/day/1926-12-18'), env);
+    assert.equal(apiRes.status, 503);
+    const apiBody = await apiRes.json();
+    assert.equal(apiBody.error, 'd1_daily_quota_exceeded');
   });
 });

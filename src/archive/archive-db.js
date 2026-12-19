@@ -2,8 +2,8 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureDir, logger } from './utils.js';
-import { normalizeEntityList, normalizeEntityName, toSimplifiedZh } from './zh-normalize.js';
+import { ensureDir, logger } from '../shared/utils.js';
+import { normalizeEntityList, normalizeEntityName, toSimplifiedZh } from '../shared/zh-normalize.js';
 
 export const ARCHIVE_SCHEMA_VERSION = 'articles-v1';
 
@@ -605,7 +605,7 @@ export function searchArchiveArticles(query, options = {}) {
   params.push(limit);
 
   const sql = `
-    SELECT a.*, bm25(articles_fts, 3.0, 1.0, 2.0) AS rank_score
+    SELECT a.*, bm25(articles_fts, 0.0, 3.0, 1.0, 2.0) AS rank_score
     FROM articles_fts
     JOIN articles a ON a.article_id = articles_fts.article_id
     WHERE ${conditions.join(' AND ')}

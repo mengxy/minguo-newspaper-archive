@@ -1,8 +1,16 @@
 import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
-import { ensureDir, isDirectRun, logger } from '../utils.js';
+import { getArchiveDbPath } from '../../archive/archive-db.js';
+import { ensureDir, isDirectRun, logger } from '../../shared/utils.js';
+import {
+  buildArticleShortId,
+  buildArticleTitleSlug,
+  resolvePaperSlug,
+  resolvePublicDateWindow,
+} from './d1-sync.js';
 import {
   getArchivePapers,
   getDefaultCacheDir,
@@ -75,6 +83,15 @@ function buildCloudflareHeaders() {
     '/sitemap-core.xml',
     '  Content-Type: application/xml; charset=utf-8',
     '  Cache-Control: public, max-age=600, s-maxage=3600',
+    '',
+    '/sitemap-articles-*.xml',
+    '  Content-Type: application/xml; charset=utf-8',
+    '  Cache-Control: public, max-age=600, s-maxage=3600',
+    '',
+    '/search-meta.json',
+    '  Content-Type: application/json; charset=utf-8',
+    '  Cache-Control: public, max-age=600, s-maxage=3600',
+    '  X-Robots-Tag: noindex',
     '',
     '/feed.xml',
     '  Content-Type: application/rss+xml; charset=utf-8',
@@ -160,6 +177,142 @@ function buildCloudflareRedirects() {
   ].join('\n');
 }
 
+function escapeXml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * 构建期从本地 archive.sqlite 静态导出：
+ * 1. /search-meta.json（检索页统计、报纸选项、高频实体，避免 Worker 每次访问 /search 扫全表）
+ * 2. /sitemap.xml 与 /sitemap-articles-*.xml（静态 Sitemap，零 D1 行读取）
+ */
+async function exportStaticArchiveMetaAndSitemaps(distDir, { siteUrl }) {
+  const dbPath = getArchiveDbPath();
+  try {
+    await fs.access(dbPath);
+  } catch {
+    return null;
+  }
+
+  const { since, until } = resolvePublicDateWindow();
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const statsRow = db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                COUNT(DISTINCT paper_date) AS days,
+                MIN(paper_date) AS min_date,
+                MAX(paper_date) AS max_date
+         FROM articles
+         WHERE paper_date >= ? AND paper_date <= ?`
+      )
+      .get(since, until);
+
+    const paperRows = db
+      .prepare(
+        `SELECT DISTINCT paper_name
+         FROM pages
+         WHERE paper_date >= ? AND paper_date <= ?
+         ORDER BY paper_name ASC`
+      )
+      .all(since, until);
+
+    const hotEntityRows = db
+      .prepare(
+        `SELECT ae.entity_name, COUNT(*) AS cnt
+         FROM article_entities ae
+         JOIN articles a ON a.article_id = ae.article_id
+         WHERE a.paper_date >= ? AND a.paper_date <= ?
+         GROUP BY ae.entity_name
+         ORDER BY cnt DESC
+         LIMIT 24`
+      )
+      .all(since, until);
+
+    const searchMeta = {
+      generated_at: new Date().toISOString(),
+      window: { since, until },
+      stats: {
+        total: Number(statsRow?.total || 0),
+        days: Number(statsRow?.days || 0),
+        min_date: statsRow?.min_date || '',
+        max_date: statsRow?.max_date || '',
+      },
+      papers: paperRows.map((r) => r.paper_name).filter(Boolean),
+      hotEntities: hotEntityRows.map((r) => ({
+        entity_name: r.entity_name,
+        cnt: Number(r.cnt || 0),
+      })),
+    };
+
+    await fs.writeFile(
+      path.join(distDir, 'search-meta.json'),
+      JSON.stringify(searchMeta),
+      'utf-8'
+    );
+
+    const articles = db
+      .prepare(
+        `SELECT article_id, paper_date, paper_name, edition_number, title, importance_hint
+         FROM articles
+         WHERE paper_date >= ? AND paper_date <= ?
+         ORDER BY paper_date DESC, importance_hint DESC, article_id ASC`
+      )
+      .all(since, until);
+
+    if (articles.length > 0) {
+      const pageSize = 10000;
+      const totalPages = Math.max(1, Math.ceil(articles.length / pageSize));
+      const nowIso = new Date().toISOString();
+      const indexEntries = [`${siteUrl}/sitemap-core.xml`];
+
+      for (let pageIdx = 1; pageIdx <= totalPages; pageIdx += 1) {
+        const slice = articles.slice((pageIdx - 1) * pageSize, pageIdx * pageSize);
+        const artXml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${slice
+  .map((r) => {
+    const paperSlug = resolvePaperSlug(r.paper_name);
+    const sid = buildArticleShortId(r.article_id, r.paper_date, paperSlug, r.edition_number);
+    const slug = buildArticleTitleSlug(r.title || '');
+    const articlePath = slug
+      ? `/article/${encodeURIComponent(sid)}/${encodeURIComponent(slug)}/`
+      : `/article/${encodeURIComponent(sid)}/`;
+    const loc = `${siteUrl}${articlePath}`;
+    const pri = Number(r.importance_hint || 2) >= 4 ? '0.6' : '0.5';
+    return `  <url><loc>${escapeXml(loc)}</loc><changefreq>yearly</changefreq><priority>${pri}</priority></url>`;
+  })
+  .join('\n')}
+</urlset>\n`;
+        const fileName = `sitemap-articles-${pageIdx}.xml`;
+        await fs.writeFile(path.join(distDir, fileName), artXml, 'utf-8');
+        indexEntries.push(`${siteUrl}/${fileName}`);
+      }
+
+      const indexXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${indexEntries
+  .map((loc) => `  <sitemap><loc>${escapeXml(loc)}</loc><lastmod>${nowIso}</lastmod></sitemap>`)
+  .join('\n')}
+</sitemapindex>\n`;
+      await fs.writeFile(path.join(distDir, 'sitemap.xml'), indexXml, 'utf-8');
+      return { totalArticles: articles.length, sitemapShards: totalPages };
+    }
+
+    return { totalArticles: 0, sitemapShards: 0 };
+  } catch (err) {
+    logger.warn(`构建期导出静态 search-meta / sitemap 失败（将回退 D1 动态模式）：${err?.message || err}`);
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
 async function inspectDistBundle(dirPath) {
   let fileCount = 0;
   let totalBytes = 0;
@@ -214,9 +367,7 @@ export async function buildPublicStaticSite(options = {}) {
   await ensureDir(path.join(distDir, 'map'));
   await ensureDir(path.join(distDir, 'media', 'thumb'));
   await ensureDir(path.join(distDir, 'media', 'view'));
-  await ensureDir(path.join(distDir, 'media', 'cover'));
   await ensureDir(path.join(distDir, 'media', 'clips'));
-  await ensureDir(path.join(distDir, 'media', 'xhs-cards'));
   if (includeRaw) {
     await ensureDir(path.join(distDir, 'media', 'raw'));
   }
@@ -247,6 +398,12 @@ export async function buildPublicStaticSite(options = {}) {
   const coreSitemapXml = renderSitemapXml(archive, renderOpts);
   await fs.writeFile(path.join(distDir, 'sitemap.xml'), coreSitemapXml, 'utf-8');
   await fs.writeFile(path.join(distDir, 'sitemap-core.xml'), coreSitemapXml, 'utf-8');
+  const staticArchiveMeta = await exportStaticArchiveMetaAndSitemaps(distDir, { siteUrl });
+  if (staticArchiveMeta) {
+    logger.info(
+      `已静态导出 search-meta.json 与 ${staticArchiveMeta.sitemapShards} 个文章 Sitemap 分片（共 ${staticArchiveMeta.totalArticles} 条，零 D1 行读取）`
+    );
+  }
   await fs.writeFile(path.join(distDir, 'robots.txt'), renderRobotsTxt(renderOpts), 'utf-8');
   await fs.writeFile(path.join(distDir, 'llms.txt'), renderLlmsTxt(archive, renderOpts), 'utf-8');
   await fs.writeFile(path.join(distDir, 'feed.xml'), renderRssFeed(archive, renderOpts), 'utf-8');
@@ -254,7 +411,7 @@ export async function buildPublicStaticSite(options = {}) {
   await fs.writeFile(path.join(distDir, '_headers'), buildCloudflareHeaders(), 'utf-8');
   await fs.writeFile(path.join(distDir, '_redirects'), buildCloudflareRedirects(), 'utf-8');
 
-  const assetsDir = path.resolve(process.cwd(), 'src', 'public-site', 'assets');
+  const assetsDir = path.resolve(process.cwd(), 'src', 'site', 'public', 'assets');
   for (const iconFile of ['logo.png', 'favicon.ico', 'favicon.svg', 'favicon-48x48.png', 'favicon-192x192.png', 'apple-touch-icon.png']) {
     await fs.copyFile(path.join(assetsDir, iconFile), path.join(distDir, iconFile));
   }
@@ -295,14 +452,6 @@ export async function buildPublicStaticSite(options = {}) {
       'utf-8'
     );
 
-    if (day.xhs_cover_image?.coverPath && !copiedCovers.has(day.xhs_cover_image.coverFilename)) {
-      await fs.copyFile(
-        day.xhs_cover_image.coverPath,
-        path.join(distDir, 'media', 'cover', day.xhs_cover_image.coverFilename)
-      );
-      copiedCovers.add(day.xhs_cover_image.coverFilename);
-    }
-
     if (Array.isArray(day.news_clips) && day.news_clips.length > 0) {
       const dayClipDistDir = path.join(distDir, 'media', 'clips', day.date);
       await ensureDir(dayClipDistDir);
@@ -313,17 +462,6 @@ export async function buildPublicStaticSite(options = {}) {
           await fs.copyFile(src.clip_path, path.join(dayClipDistDir, src.clip_filename));
           copiedClips.add(src.clip_filename);
         }
-      }
-    }
-
-    if (Array.isArray(day.xhs_cards) && day.xhs_cards.length > 0) {
-      const dayCardDistDir = path.join(distDir, 'media', 'xhs-cards', day.date);
-      await ensureDir(dayCardDistDir);
-      const copiedCards = new Set();
-      for (const card of day.xhs_cards) {
-        if (!card.card_path || !card.card_filename || copiedCards.has(card.card_filename)) continue;
-        await fs.copyFile(card.card_path, path.join(dayCardDistDir, card.card_filename));
-        copiedCards.add(card.card_filename);
       }
     }
 

@@ -20,12 +20,6 @@ AGENTS.md
 docs/AGENTS.md
 docs/*-publish-runbook.md
 
-
-# 视频渲染产物与本地大体积素材（不随公开仓库提交）
-video/node_modules/
-video/out/
-video/public/assets/
-
 # Python bytecode
 __pycache__/
 *.pyc

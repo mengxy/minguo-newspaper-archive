@@ -31,7 +31,7 @@ import {
   shiftIsoDate,
   toMinguoDate,
   writeJsonAtomic,
-} from './utils.js';
+} from '../shared/utils.js';
 
 const FALLBACK_PAPER_POOL = ['民国日报', '时报', '顺天时报', '世界日报', '华北日报'];
 const DEFAULT_FALLBACK_PAPERS = ['民国日报', '顺天时报'];

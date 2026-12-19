@@ -10,7 +10,7 @@ import {
   logger,
   withRetry,
   writeJsonAtomic,
-} from './utils.js';
+} from '../shared/utils.js';
 
 function getOutputDir() {
   return path.resolve(process.cwd(), process.env.OUTPUT_DIR || './output');
