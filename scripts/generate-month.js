@@ -43,42 +43,23 @@ async function processSingleDay(date, options) {
   }
 
   const digestPath = path.join(outputDir, `${date}_百年前的今天_汇总稿.md`);
-  const itemsPath = path.join(outputDir, `${date}_新闻条目.json`);
   const reportPath = path.join(outputDir, `${date}_校对报告.json`);
 
-  let itemsRes = null;
-  const existingItems = (await fileExists(itemsPath)) ? await readJson(itemsPath).catch(() => null) : null;
-  const needsItems =
-    options.forceItems ||
-    !existingItems ||
-    existingItems.pipeline_version !== 'knowledge-v2' ||
-    !Array.isArray(existingItems.items) ||
-    existingItems.items.length === 0;
+  // 由拆条入口统一判断缓存版本、转录时间与强制刷新选项。
+  const itemsRes = await extractDateNewsItems(date, {
+    force: options.forceItems,
+    forceKnowledge: options.forceKnowledge,
+    enableFallback: !options.noFallback,
+  });
 
-  if (needsItems) {
-    itemsRes = await extractDateNewsItems(date, {
-      force: options.forceItems,
-      forceKnowledge: options.forceKnowledge,
-      enableFallback: !options.noFallback,
-    });
-  } else {
-    itemsRes = {
-      items: existingItems.items,
-      reusedCache: true,
-      knowledgeStats: null,
-    };
-  }
-
-  let digestRes = null;
   const needsDigest =
     options.forceDigest ||
-    needsItems ||
+    !itemsRes.reusedCache ||
     !(await fileExists(digestPath)) ||
     !(await fileExists(reportPath));
   if (needsDigest) {
-    digestRes = await generateHundredYearsDigest(date, {
+    await generateHundredYearsDigest(date, {
       style: options.style,
-      skipCoverImage: options.noCover,
       enableFallback: !options.noFallback,
       skipProofread: options.noProofread,
       proofreadProvider: options.proofreadProvider,
@@ -120,10 +101,7 @@ async function run() {
       'force-knowledge': { type: 'boolean', default: false },
       'force-digest': { type: 'boolean', default: false },
       'force-clips': { type: 'boolean', default: false },
-      'force-cards': { type: 'boolean', default: false },
       'skip-clips': { type: 'boolean', default: false },
-      'skip-cards': { type: 'boolean', default: false },
-      'no-cover': { type: 'boolean', default: false },
       'no-fallback': { type: 'boolean', default: false },
       'no-proofread': { type: 'boolean', default: false },
       'proofread-provider': { type: 'string' },
@@ -153,7 +131,7 @@ async function run() {
     logger.info('[Phase 1] 已跳过抓报阶段 (--skip-scrape)。');
   }
 
-  // Phase 2: 并发执行知识锚定拆条 + 新闻联播成稿 + 跨模型校对 + 切片与卡片
+  // Phase 2: 并发执行知识锚定拆条 + 新闻联播成稿 + 跨模型校对 + 切片
   logger.info(`[Phase 2] 开始并发处理 ${dates.length} 天内容生成与校对...`);
   const results = [];
   let cursor = 0;
@@ -168,10 +146,7 @@ async function run() {
           forceKnowledge: Boolean(values['force-knowledge']),
           forceDigest: Boolean(values['force-digest']),
           forceClips: Boolean(values['force-clips']),
-          forceCards: Boolean(values['force-cards']),
           skipClips: Boolean(values['skip-clips']),
-          skipCards: Boolean(values['skip-cards']),
-          noCover: Boolean(values['no-cover']),
           noFallback: Boolean(values['no-fallback']),
           noProofread: Boolean(values['no-proofread']),
           proofreadProvider: values['proofread-provider'],

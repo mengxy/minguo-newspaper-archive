@@ -1,11 +1,12 @@
+import { publicCalendar, publicWindow } from '../../shared/editorial/public-window.js';
 import fs from 'node:fs/promises';
+import { getArchiveDbPath } from '../../archive/archive-db.js';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { buildArticleShortId, buildArticleTitleSlug } from './d1-sync.js';
 import {
   fileExists,
   formatSourceCitation,
-  getHundredYearsAgoDate,
   readJson,
   toMinguoDate,
 } from '../../shared/utils.js';
@@ -569,13 +570,12 @@ async function mapConcurrent(items, concurrency, mapper) {
 export async function loadPublicArchive(options = {}) {
   const cacheDir = options.cacheDir || getDefaultCacheDir();
   const mediaUrlPrefix = options.mediaUrlPrefix || '/media';
-  const today100 = getHundredYearsAgoDate({ offsetDays: 0 });
-  const sinceDate = String(options.sinceDate ?? process.env.PUBLIC_SINCE_DATE ?? '1926-11-29').trim();
-  const untilToday100 =
-    options.untilToday100 !== undefined
-      ? Boolean(options.untilToday100)
-      : process.env.PUBLIC_UNTIL_TODAY_100 !== 'false';
-  const untilDate = untilToday100 ? today100.isoDate : '9999-12-31';
+  const calendar = options.calendar ?? publicCalendar();
+  const today100 = { ...calendar, minguo: toMinguoDate(calendar.isoDate) };
+  const { since: sinceDate, until: untilDate } = options.dateWindow ?? publicWindow({
+    PUBLIC_SINCE_DATE: options.sinceDate ?? process.env.PUBLIC_SINCE_DATE,
+    PUBLIC_UNTIL_TODAY_100: options.untilToday100 ?? process.env.PUBLIC_UNTIL_TODAY_100,
+  }, calendar);
   const outputDir = getOutputDir();
   const timelinePath = getTimelinePath();
 
@@ -600,7 +600,7 @@ export async function loadPublicArchive(options = {}) {
 
   const dayList = [];
   const catalogByDate = new Map();
-  const archiveDbPath = path.join(outputDir, 'archive.sqlite');
+  const archiveDbPath = getArchiveDbPath();
   if (await fileExists(archiveDbPath)) {
     let db = null;
     try {
@@ -673,12 +673,7 @@ export async function loadPublicArchive(options = {}) {
     }
     const date = meta?.date;
     if (!date || !Array.isArray(meta.papers)) continue;
-    if (sinceDate && sinceDate.toLowerCase() !== 'all' && date < sinceDate) {
-      continue;
-    }
-    if (untilToday100 && date > today100.isoDate) {
-      continue;
-    }
+    if (date < sinceDate || date > untilDate) continue;
 
     const validRawPapers = [];
     for (const paper of meta.papers) {
@@ -993,6 +988,16 @@ a{color:inherit}
 .share-pill:hover{border-color:var(--strong)}
 .share-pill-gh{display:inline-flex;align-items:center;gap:6px;border-color:var(--strong);color:var(--strong)}
 .share-pill-gh:hover{background:var(--strong);color:var(--bg)}
+.share-qrs{display:flex;gap:10px;align-items:center;flex-shrink:0}
+.share-qr-btn{appearance:none;background:none;border:1px solid var(--line);border-radius:10px;padding:0;margin:0;width:116px;overflow:hidden;cursor:pointer;transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease;display:block}
+.share-qr-btn:hover{transform:translateY(-2px);border-color:var(--strong);box-shadow:0 4px 12px rgba(32,24,18,.1)}
+.share-qr-btn img{display:block;width:100%;height:auto}
+.qr-lb{position:fixed;inset:0;z-index:1000;background:rgba(18,16,14,.78);display:flex;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(2px)}
+.qr-lb.hidden{display:none}
+.qr-lb-box{position:relative;max-width:min(380px,90vw);background:#fff;border-radius:14px;padding:12px;box-shadow:0 18px 48px rgba(0,0,0,.38);text-align:center}
+.qr-lb-box img{display:block;width:100%;height:auto;border-radius:8px}
+.qr-lb-cap{margin:8px 0 2px;font-size:13px;color:#555}
+.qr-lb-close{position:absolute;top:-12px;right:-12px;width:28px;height:28px;border-radius:50%;border:1px solid #d6cfc2;background:#fff;color:#222;font-size:16px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.18)}
 .paper-ref{appearance:none;background:var(--red-soft);color:var(--red);border:none;border-bottom:1px dashed rgba(155,34,38,.55);padding:0 4px;margin:0 1px;font:inherit;font-weight:600;cursor:pointer;border-radius:2px}
 .paper-ref:hover{background:var(--red);color:#fff}
 .clips-section{margin-top:26px;padding-top:18px;border-top:1px dashed var(--line)}
@@ -1057,6 +1062,7 @@ a{color:inherit}
 .lb-highlight{position:absolute;border:3px solid #dc2626;background:rgba(220,38,38,.12);box-shadow:0 0 0 2px rgba(255,255,255,.78),0 0 18px rgba(220,38,38,.45);pointer-events:none;box-sizing:border-box}
 .lb-highlight.hidden{display:none}
 @media(max-width:820px){.wrap{padding:8px 10px 40px}.pub-header{padding:8px 12px;border-top-width:3px}.pub-brand-row{gap:8px;flex-wrap:nowrap}.pub-brand{gap:8px}.seal-logo{width:32px;height:32px}.brand-title{font-size:18px;letter-spacing:.03em;white-space:nowrap}.brand-sub{display:none}.brand-mobile-right{display:inline-flex}.brand-date-mobile{display:inline-block}.pub-nav{display:none}.hero{grid-template-columns:minmax(0,1fr);padding:16px;gap:14px}.article-box{padding:16px}.sec-head{margin:20px 0 10px}.sec-head h2,.sec-head h1{font-size:18px}}
+@media(max-width:720px){.share-card{flex-direction:column;align-items:stretch}.share-main{flex:none}.share-qrs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%}.share-qr-btn{width:100%}}
 `.trim();
 
 const GITHUB_ICON_SVG =
@@ -1198,7 +1204,7 @@ export function renderLayout({
 </html>`;
 }
 
-function renderShareFollowCard(day, siteConfig) {
+export function renderShareFollowCard(day, siteConfig) {
   if (!day) return { html: '', script: '' };
   const shareUrl = `${siteConfig.siteUrl}/day/${day.date}/`;
   const shareTitle = `${day.date}${day.minguo_date ? `（${day.minguo_date}）` : ''} ${day.headline}`;
@@ -1211,25 +1217,49 @@ function renderShareFollowCard(day, siteConfig) {
     )
     .join('');
 
+  const qrCards = [
+    { src: '/assets/qr-channels.png', alt: '百年前的今天 微信视频号二维码', label: '微信视频号 · 扫码关注' },
+    { src: '/assets/qr-xiaohongshu.png', alt: '百年前的今天 小红书二维码', label: '小红书 · 扫码关注' },
+    { src: '/assets/qr-douyin.png', alt: '百年前的今天 抖音二维码', label: '抖音 · 扫码关注' },
+  ];
+  const qrHtml = qrCards
+    .map(
+      (q) =>
+        `<button type="button" class="share-qr-btn" data-qr-src="${escapeHtml(q.src)}" data-qr-alt="${escapeHtml(
+          q.alt
+        )}" data-qr-label="${escapeHtml(q.label)}" title="点击放大扫码：${escapeHtml(q.alt)}"><img src="${escapeHtml(
+          q.src
+        )}" alt="${escapeHtml(q.alt)}" loading="lazy" decoding="async" /></button>`
+    )
+    .join('');
+
   const html = `
     <section class="share-card" id="follow-share" aria-label="追更与分享">
       <div class="share-main">
         <h3 class="share-title">每天凌晨 00:00 同步更新「百年前的今天」</h3>
-        <p class="share-desc">收藏 <strong>bainian.today</strong> 每天来看百年前的老报头条，或订阅 RSS 与社媒更新。</p>
+        <p class="share-desc">收藏 <strong>bainian.today</strong> 每天来看百年前的老报头条，或订阅 RSS 与社媒更新（点击右侧名片可放大扫码）。</p>
         <div class="share-actions">
           <button type="button" class="share-btn" id="pubShareBtn">一键分享本期</button>
           ${socialPills}
           <a class="share-pill" href="/feed.xml">RSS 订阅</a>
         </div>
       </div>
+      <div class="share-qrs" aria-label="多平台扫码关注">${qrHtml}</div>
     </section>
+    <div class="qr-lb hidden" id="qrLightbox" role="dialog" aria-modal="true" aria-label="二维码放大预览">
+      <div class="qr-lb-box">
+        <button type="button" class="qr-lb-close" id="qrLightboxClose" aria-label="关闭">&times;</button>
+        <img id="qrLightboxImg" src="" alt="" />
+        <div class="qr-lb-cap" id="qrLightboxCap"></div>
+      </div>
+    </div>
   `;
 
-  const script = `<script>(function(){var b=document.getElementById('pubShareBtn');if(!b)return;var t=${safeJsonLd(
+  const script = `<script>(function(){var b=document.getElementById('pubShareBtn');if(b){var t=${safeJsonLd(
     shareTitle
   )},u=${safeJsonLd(
     shareUrl
-  )};b.addEventListener('click',function(){if(navigator.share){navigator.share({title:t,url:u}).catch(function(){});return;}var txt=t+'\\n'+u;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){b.textContent='✓ 已复制分享链接';setTimeout(function(){b.textContent='一键分享本期';},2000);}).catch(function(){});}});})();</script>`;
+  )};b.addEventListener('click',function(){if(navigator.share){navigator.share({title:t,url:u}).catch(function(){});return;}var txt=t+'\\n'+u;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){b.textContent='✓ 已复制分享链接';setTimeout(function(){b.textContent='一键分享本期';},2000);}).catch(function(){});}});}var lb=document.getElementById('qrLightbox'),img=document.getElementById('qrLightboxImg'),cap=document.getElementById('qrLightboxCap'),cls=document.getElementById('qrLightboxClose');if(!lb||!img)return;function closeLb(){lb.classList.add('hidden');}document.querySelectorAll('.share-qr-btn').forEach(function(btn){btn.addEventListener('click',function(){img.src=btn.getAttribute('data-qr-src')||'';img.alt=btn.getAttribute('data-qr-alt')||'';if(cap)cap.textContent=btn.getAttribute('data-qr-label')||'';lb.classList.remove('hidden');});});if(cls)cls.addEventListener('click',closeLb);lb.addEventListener('click',function(e){if(e.target===lb)closeLb();});document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!lb.classList.contains('hidden'))closeLb();});})();</script>`;
 
   return { html, script };
 }
@@ -1491,6 +1521,10 @@ export function renderHomePage(archive, overrides = {}) {
   });
 }
 
+export function dayFallbackBody(day) {
+  return `当日收录了 ${day.paper_names.map((n) => `《${n}》`).join('、')}共 ${day.papers.length} 个高清历史版面影印，点击下方任意版面即可放大阅读原版铅字细节。`;
+}
+
 /**
  * 渲染单日详情页 (/day/YYYY-MM-DD/)：含 SSR 汇总文章、多报纸多版面缩略图与轻量高清阅读器
  */
@@ -1625,9 +1659,7 @@ export function renderDayPage(archive, date, overrides = {}) {
         alreadyStripped: true,
         linkPaperRef,
       })}</div>`
-    : `<div class="article-body"><p>当日收录了 ${day.paper_names
-        .map((n) => `《${escapeHtml(n)}》`)
-        .join('、')}共 ${day.papers.length} 个高清历史版面影印，点击下方任意版面即可放大阅读原版铅字细节。</p></div>`;
+    : `<div class="article-body"><p>${escapeHtml(dayFallbackBody(day))}</p></div>`;
 
   const clipsSectionHtml =
     Array.isArray(day.news_clips) && day.news_clips.length > 0

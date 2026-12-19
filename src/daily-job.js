@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { publicCalendar, publicWindow } from './shared/editorial/public-window.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -18,7 +19,6 @@ import {
 import {
   fileExists,
   getEventLookaheadDays,
-  getHundredYearsAgoDate,
   isDirectRun,
   logger,
   parseEditionsSpec,
@@ -47,11 +47,51 @@ function getEditorialPrefetchDays(override) {
   return Math.max(0, Math.min(7, Math.round(n)));
 }
 
+export async function deployPublicDay(targetDate, {
+  build = buildPublicStaticSite,
+  sync = syncArchiveToD1,
+  exec = execFileWithRetry,
+  fetchPage = fetch,
+  siteUrl = process.env.PUBLIC_SITE_URL || 'https://bainian.today',
+} = {}) {
+  const { distDir, dateWindow = publicWindow(process.env) } = await build();
+  for (const file of ['index.html', `day/${targetDate}/index.html`]) {
+    const stat = await fs.stat(path.join(distDir, file));
+    if (!stat.isFile() || !stat.size) throw new Error(`静态站点产物无效：${file}`);
+  }
+
+  logger.info('正在同步公开窗口全报结构化档案至 Cloudflare D1...');
+  await sync({ remote: true, ...dateWindow });
+  const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  // Worker 不会自动继承构建进程的 .env。上限按日滚动，不写死构建日。
+  const args = [
+    'wrangler', 'deploy', '--assets', distDir,
+    '--var', `PUBLIC_SINCE_DATE:${dateWindow.since}`,
+    '--var', `PUBLIC_UNTIL_TODAY_100:${dateWindow.until !== '9999-12-31'}`,
+  ];
+  const { stdout, stderr } = await exec(npxBin, args, {
+    cwd: process.cwd(),
+    env: process.env,
+    maxBuffer: 10 * 1024 * 1024,
+    label: 'wrangler deploy',
+  });
+  if (stdout?.trim()) logger.info(stdout.trim());
+  if (stderr?.trim()) logger.warn(stderr.trim());
+
+  const url = `${siteUrl.replace(/\/+$/, '')}/day/${targetDate}/`;
+  const response = await fetchPage(url, { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(15000) });
+  if (response.status !== 200 || !(await response.text()).includes(`<link rel="canonical" href="${url}"`)) {
+    throw new Error(`线上目标页验收失败：${url} (HTTP ${response.status})`);
+  }
+  logger.success(`每日流水线已上线发布：${url}`);
+  return distDir;
+}
+
 /**
  * 每日自动执行流水线：抓取当日及前瞻窗口报纸 -> 生成汇总稿与官网展示素材 -> 构建并部署 Cloudflare -> 预备 T+3 编稿底料（OCR + SQLite 编目）
  */
 export async function runDailyJob(options = {}) {
-  const hy = getHundredYearsAgoDate({ offsetDays: 0 });
+  const hy = publicCalendar();
   const targetDate =
     options.date && /^\d{4}-\d{2}-\d{2}$/.test(options.date) ? options.date : hy.isoDate;
   const defaultPapers =
@@ -62,15 +102,11 @@ export async function runDailyJob(options = {}) {
   const forceScrape = Boolean(options.forceScrape);
   const forceItems = Boolean(options.forceItems);
   const forceDigest = Boolean(options.forceDigest);
-  const forceCover = Boolean(options.forceCover);
   const forceClips = Boolean(options.forceClips);
-  const forceCards = Boolean(options.forceCards);
   const noFallback = Boolean(options.noFallback);
   const noProofread = Boolean(options.noProofread);
   const proofreadProvider = options.proofreadProvider;
-  const noCover = Boolean(options.noCover);
   const noClips = Boolean(options.noClips);
-  const noCards = Boolean(options.noCards);
   const noDeploy = Boolean(options.noDeploy);
   const lookaheadDays = getEventLookaheadDays(options.lookaheadDays);
   const prefetchDays = getEditorialPrefetchDays(options.prefetchDays);
@@ -128,7 +164,6 @@ export async function runDailyJob(options = {}) {
   if (forceDigest || forceItems || !(await fileExists(digestPath))) {
     await generateHundredYearsDigest(targetDate, {
       style,
-      skipCoverImage: noCover,
       enableFallback: !noFallback,
       skipProofread: noProofread,
       proofreadProvider,
@@ -171,26 +206,8 @@ export async function runDailyJob(options = {}) {
   let deployed = false;
   let distDir = null;
   if (!noDeploy) {
-    const built = await buildPublicStaticSite();
-    distDir = built.distDir;
-    try {
-      logger.info('正在同步公开窗口全报结构化档案至 Cloudflare D1 (bainian-archive)...');
-      await syncArchiveToD1({ remote: true });
-    } catch (err) {
-      logger.warn(`Cloudflare D1 同步失败，将继续部署静态站：${err.message}`);
-    }
-    const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-    logger.info('正在通过 Wrangler 发布到 Cloudflare Workers (bainian.today)...');
-    const { stdout, stderr } = await execFileWithRetry(npxBin, ['wrangler', 'deploy'], {
-      cwd: process.cwd(),
-      env: process.env,
-      maxBuffer: 10 * 1024 * 1024,
-      label: 'wrangler deploy',
-    });
-    if (stdout?.trim()) logger.info(stdout.trim());
-    if (stderr?.trim()) logger.warn(stderr.trim());
+    distDir = await deployPublicDay(targetDate);
     deployed = true;
-    logger.success(`每日流水线已上线发布：https://bainian.today/day/${targetDate}/`);
 
     // 4.5 可选：若配置了百度搜索资源平台主动推送令牌，则推送当日新页面
     const baiduToken = (process.env.BAIDU_PUSH_TOKEN || '').trim();
@@ -278,15 +295,11 @@ async function runCli() {
       'force-scrape': { type: 'boolean', default: false },
       'force-items': { type: 'boolean', default: false },
       'force-digest': { type: 'boolean', default: false },
-      'force-cover': { type: 'boolean', default: false },
       'force-clips': { type: 'boolean', default: false },
-      'force-cards': { type: 'boolean', default: false },
       'no-fallback': { type: 'boolean', default: false },
       'no-proofread': { type: 'boolean', default: false },
       'proofread-provider': { type: 'string' },
-      'no-cover': { type: 'boolean', default: false },
       'no-clips': { type: 'boolean', default: false },
-      'no-cards': { type: 'boolean', default: false },
       'no-deploy': { type: 'boolean', default: false },
       'lookahead-days': { type: 'string' },
       'prefetch-days': { type: 'string' },
@@ -299,7 +312,7 @@ async function runCli() {
     console.log(`
 用法:
   npm run daily [-- [选项]]
-  node src/daily-job.js [--date YYYY-MM-DD] [--no-cover] [--no-clips] [--no-cards] [--no-deploy] [--force-items] [--force-digest] [--no-fallback] [--no-proofread] [--proofread-provider auto|codex|deepseek] [--lookahead-days 2] [--prefetch-days 3]
+  node src/daily-job.js [--date YYYY-MM-DD] [--no-clips] [--no-deploy] [--force-items] [--force-digest] [--no-fallback] [--no-proofread] [--proofread-provider auto|codex|deepseek] [--lookahead-days 2] [--prefetch-days 3]
 `);
     return;
   }
@@ -312,15 +325,11 @@ async function runCli() {
     forceScrape: values['force-scrape'],
     forceItems: values['force-items'],
     forceDigest: values['force-digest'],
-    forceCover: values['force-cover'],
     forceClips: values['force-clips'],
-    forceCards: values['force-cards'],
     noFallback: values['no-fallback'],
     noProofread: values['no-proofread'],
     proofreadProvider: values['proofread-provider'],
-    noCover: values['no-cover'],
     noClips: values['no-clips'],
-    noCards: values['no-cards'],
     noDeploy: values['no-deploy'],
     lookaheadDays: values['lookahead-days'] !== undefined ? Number(values['lookahead-days']) : undefined,
     prefetchDays: values['prefetch-days'] !== undefined ? Number(values['prefetch-days']) : undefined,

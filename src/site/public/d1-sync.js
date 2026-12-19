@@ -1,10 +1,11 @@
+import { checkedDate, publicWindow } from '../../shared/editorial/public-window.js';
 import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { getArchiveDbPath, tokenizeForCjkFts } from '../../archive/archive-db.js';
-import { ensureDir, getHundredYearsAgoDate, isDirectRun, logger } from '../../shared/utils.js';
+import { ensureDir, isDirectRun, logger } from '../../shared/utils.js';
 import { execFileWithRetry } from './wrangler-retry.js';
 
 export const PAPER_SLUG_MAP = {
@@ -60,20 +61,13 @@ export function sqlQuote(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-function checkedDate(name, value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-      !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) {
-    throw new Error(`${name} 必须是有效日期 YYYY-MM-DD`);
-  }
-  return value;
-}
-
 export function resolvePublicDateWindow(options = {}) {
   if (options.local && options.remote) throw new Error('--local 与 --remote 不能同时使用');
   if (options.allowFuture && options.local !== true) throw new Error('--allow-future 仅限 --local');
-  const since = checkedDate('since', options.since ?? process.env.PUBLIC_SINCE_DATE ?? '1926-11-29');
-  const flag = String(process.env.PUBLIC_UNTIL_TODAY_100 ?? 'true').trim().toLowerCase();
-  const ceiling = ['0', 'false', 'no', 'off'].includes(flag) ? '9999-12-31' : getHundredYearsAgoDate().isoDate;
+  const { since, until: ceiling } = publicWindow({
+    PUBLIC_SINCE_DATE: options.since ?? process.env.PUBLIC_SINCE_DATE,
+    PUBLIC_UNTIL_TODAY_100: process.env.PUBLIC_UNTIL_TODAY_100,
+  });
   const until = checkedDate('until', options.until ?? ceiling);
   if (since > until) throw new Error('since 不能晚于 until');
   if (until > ceiling && !options.allowFuture) throw new Error(`until 超过公开上限 ${ceiling}`);

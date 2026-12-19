@@ -1,3 +1,4 @@
+import { publicWindow } from '../../shared/editorial/public-window.js';
 import { Converter } from 'opencc-js/t2cn';
 
 let simplify;
@@ -464,23 +465,17 @@ export function renderArchiveUnavailableResponse(request, err) {
 /**
  * 1. 单条历史档案独立永久页：/article/<short_id>/<title_slug>/
  */
-async function handleArticlePage(db, lookupId, url) {
-  // Worker 默认 UTC，按北京时间换日，闰日回退到目标年份二月底。
-  const today = new Date(Date.now() + 8 * 3600_000);
-  const month = today.getUTCMonth();
-  today.setUTCFullYear(today.getUTCFullYear() - 100);
-  if (today.getUTCMonth() !== month) today.setUTCDate(0);
-  const publicUntil = today.toISOString().slice(0, 10);
+async function handleArticlePage(db, lookupId, url, { since, until }) {
   const article = await db
     .prepare(
       `SELECT a.*, p.view_url, p.image_width, p.image_height
        FROM articles a
        LEFT JOIN pages p ON p.page_key = a.page_key
        WHERE (a.short_id = ? OR a.article_id = ?)
-         AND a.paper_date <= ?
+         AND a.paper_date BETWEEN ? AND ?
        LIMIT 1`
     )
-    .bind(lookupId, lookupId, publicUntil)
+    .bind(lookupId, lookupId, since, until)
     .first();
 
   if (!article) {
@@ -1003,10 +998,10 @@ let cachedSearchMeta = null;
 let cachedSearchMetaAt = 0;
 const SEARCH_META_TTL_MS = 10 * 60 * 1000;
 
-async function loadStaticSearchMeta(env, origin) {
+async function loadStaticSearchMeta(env, origin, { since, until }) {
   if (!env?.ASSETS || typeof env.ASSETS.fetch !== 'function') return null;
   const now = Date.now();
-  if (cachedSearchMeta && now - cachedSearchMetaAt < SEARCH_META_TTL_MS) {
+  if (cachedSearchMeta?.since === since && cachedSearchMeta.until === until && now - cachedSearchMetaAt < SEARCH_META_TTL_MS) {
     return cachedSearchMeta;
   }
   try {
@@ -1015,7 +1010,11 @@ async function loadStaticSearchMeta(env, origin) {
     const text = await res.text();
     const data = safeJsonParse(text, null);
     if (!data || !Array.isArray(data.papers)) return null;
+    const min = data.window?.since ?? data.stats?.min_date;
+    const max = data.window?.until ?? data.stats?.max_date;
+    if (!min || !max || min < since || max > until) return null;
     cachedSearchMeta = {
+      since, until,
       stats: data.stats || null,
       papers: data.papers,
       hotEntities: Array.isArray(data.hotEntities) ? data.hotEntities : [],
@@ -1030,7 +1029,7 @@ async function loadStaticSearchMeta(env, origin) {
 /**
  * 3. 跨日全文检索：/search
  */
-async function handleSearchPage(db, url, env) {
+async function handleSearchPage(db, url, env, { since, until }) {
   const q = (url.searchParams.get('q') || '').trim();
   const paper = (url.searchParams.get('paper') || '').trim();
   const category = (url.searchParams.get('category') || '').trim();
@@ -1040,14 +1039,17 @@ async function handleSearchPage(db, url, env) {
   const offset = (pageNum - 1) * pageSize;
 
   const hasFilter = Boolean(q || paper || category || articleType);
-  const staticMeta = await loadStaticSearchMeta(env, url.origin);
+  const staticMeta = await loadStaticSearchMeta(env, url.origin, { since, until });
 
   let statsRow = staticMeta?.stats || null;
   let paperOptions = staticMeta?.papers || null;
   let hotEntities = staticMeta?.hotEntities || null;
 
   if (!paperOptions) {
-    const papersRes = await db.prepare(`SELECT DISTINCT paper_name FROM pages ORDER BY paper_name ASC`).all();
+    const papersRes = await db
+      .prepare(`SELECT DISTINCT paper_name FROM pages WHERE paper_date BETWEEN ? AND ? ORDER BY paper_name ASC`)
+      .bind(since, until)
+      .all();
     paperOptions = (papersRes?.results || []).map((r) => r.paper_name);
   }
 
@@ -1057,19 +1059,21 @@ async function handleSearchPage(db, url, env) {
         ? Promise.resolve(statsRow)
         : db
             .prepare(
-              `SELECT COUNT(*) AS total, COUNT(DISTINCT paper_date) AS days, MIN(paper_date) AS min_date, MAX(paper_date) AS max_date FROM articles`
+              `SELECT COUNT(*) AS total, COUNT(DISTINCT paper_date) AS days, MIN(paper_date) AS min_date, MAX(paper_date) AS max_date FROM articles WHERE paper_date BETWEEN ? AND ?`
             )
+            .bind(since, until)
             .first(),
       hotEntities
         ? Promise.resolve({ results: hotEntities })
         : db
             .prepare(
               `SELECT entity_name, COUNT(*) AS cnt
-               FROM article_entities
+               FROM article_entities WHERE paper_date BETWEEN ? AND ?
                GROUP BY entity_name
                ORDER BY cnt DESC
                LIMIT 24`
             )
+            .bind(since, until)
             .all(),
     ]);
     statsRow = d1Stats;
@@ -1082,8 +1086,8 @@ async function handleSearchPage(db, url, env) {
 
   if (hasFilter) {
     const ftsQuery = q ? buildCjkFtsQuery(q) : '';
-    const where = [];
-    const binds = [];
+    const where = ['a.paper_date BETWEEN ? AND ?'];
+    const binds = [since, until];
 
     if (paper) {
       where.push('a.paper_name = ?');
@@ -1242,8 +1246,11 @@ async function handleSearchPage(db, url, env) {
 /**
  * 4. 动态 Sitemap Index + 版面/文章分片 Sitemap
  */
-async function handleSitemapIndex(db) {
-  const row = await db.prepare(`SELECT COUNT(*) AS c, MAX(paper_date) AS max_d FROM articles`).first();
+async function handleSitemapIndex(db, { since, until }) {
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS c FROM articles WHERE paper_date BETWEEN ? AND ?`)
+    .bind(since, until)
+    .first();
   const totalArticles = Number(row?.c || 0);
   const articlePages = Math.max(1, Math.ceil(totalArticles / SITEMAP_PAGE_SIZE));
   const nowIso = new Date().toISOString();
@@ -1260,9 +1267,10 @@ ${entries.map((loc) => `  <sitemap><loc>${escapeXml(loc)}</loc><lastmod>${nowIso
   return xmlResponse(xml);
 }
 
-async function handleSitemapPages(db) {
+async function handleSitemapPages(db, { since, until }) {
   const res = await db
-    .prepare(`SELECT paper_date, paper_slug, edition_number, updated_at FROM pages ORDER BY paper_date DESC, paper_slug, edition_number`)
+    .prepare(`SELECT paper_date, paper_slug, edition_number, updated_at FROM pages WHERE paper_date BETWEEN ? AND ? ORDER BY paper_date DESC, paper_slug, edition_number`)
+    .bind(since, until)
     .all();
   const rows = res?.results || [];
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -1277,17 +1285,17 @@ ${rows
   return xmlResponse(xml);
 }
 
-async function handleSitemapArticles(db, pageIndex) {
+async function handleSitemapArticles(db, pageIndex, { since, until }) {
   const safePage = Math.max(1, Number(pageIndex || 1) || 1);
   const offset = (safePage - 1) * SITEMAP_PAGE_SIZE;
   const res = await db
     .prepare(
       `SELECT article_id, short_id, title, importance_hint
-       FROM articles
+       FROM articles WHERE paper_date BETWEEN ? AND ?
        ORDER BY paper_date DESC, importance_hint DESC, article_id ASC
        LIMIT ? OFFSET ?`
     )
-    .bind(SITEMAP_PAGE_SIZE, offset)
+    .bind(since, until, SITEMAP_PAGE_SIZE, offset)
     .all();
   const rows = res?.results || [];
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -1335,13 +1343,18 @@ async function handleDayCatalogApi(db, paperDate) {
 /**
  * 统一分发动态档案路由；未命中则返回 null，交给 Static Assets。
  */
-export async function handleArchiveRequest(request, env) {
+export async function handleArchiveRequest(request, env, dateWindow = publicWindow(env)) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
   const db = env?.ARCHIVE_DB;
   if (!db) return null;
 
   const url = new URL(request.url);
   const pathname = url.pathname;
+
+  const datedPath = /^\/(?:day|api\/catalog\/day)\/(\d{4}-\d{2}-\d{2})(?:\/|$)/.exec(pathname);
+  if (datedPath && (datedPath[1] < dateWindow.since || datedPath[1] > dateWindow.until)) {
+    return new Response('Not Found', { status: 404 });
+  }
 
   // 1. 单条档案独立页：/article/<short_id>/<title_slug>/（兼容 /article/<id>/ 自动 301 到带标题的规范路径）
   const articleMatch = /^\/article\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname);
@@ -1353,7 +1366,7 @@ export async function handleArchiveRequest(request, env) {
     } catch {
       return new Response('Bad Request', { status: 400 });
     }
-    return handleArticlePage(db, lookupId, url);
+    return handleArticlePage(db, lookupId, url, dateWindow);
   }
 
   // 2. 版面图文双向联动阅读器：/day/<date>/<paper_slug>/<edition_no>/
@@ -1367,19 +1380,19 @@ export async function handleArchiveRequest(request, env) {
 
   // 3. 跨日全文检索：/search
   if (pathname === '/search' || pathname === '/search/') {
-    return handleSearchPage(db, url, env);
+    return handleSearchPage(db, url, env, dateWindow);
   }
 
   // 4. 动态 Sitemap 体系
   if (pathname === '/sitemap.xml') {
-    return handleSitemapIndex(db);
+    return handleSitemapIndex(db, dateWindow);
   }
   if (pathname === '/sitemap-pages.xml') {
-    return handleSitemapPages(db);
+    return handleSitemapPages(db, dateWindow);
   }
   const smArticlesMatch = /^\/sitemap-articles(?:-(\d+))?\.xml$/.exec(pathname);
   if (smArticlesMatch) {
-    return handleSitemapArticles(db, Number(smArticlesMatch[1] || 1));
+    return handleSitemapArticles(db, Number(smArticlesMatch[1] || 1), dateWindow);
   }
 
   // 5. 只读当日编目 API

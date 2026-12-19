@@ -23,6 +23,28 @@
 > · 单日原报汇总（示例）：[/day/1926-12-17/](https://bainian.today/day/1926-12-17/)
 > · 全部归档：[/archive/](https://bainian.today/archive/) · 只读 JSON：[/today.json](https://bainian.today/today.json)
 
+### 关注我们（多平台同步更新）
+
+<div align="center">
+
+[![X @bainianToday](https://img.shields.io/badge/X-@bainianToday-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/bainianToday)
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="src/site/public/assets/qr-channels.png" alt="百年前的今天 微信视频号二维码" width="176" />
+    </td>
+    <td align="center">
+      <img src="src/site/public/assets/qr-xiaohongshu.png" alt="百年前的今天 小红书二维码" width="176" />
+    </td>
+    <td align="center">
+      <img src="src/site/public/assets/qr-douyin.png" alt="百年前的今天 抖音二维码" width="176" />
+    </td>
+  </tr>
+</table>
+
+</div>
+
 ---
 
 ## 这个项目能做什么

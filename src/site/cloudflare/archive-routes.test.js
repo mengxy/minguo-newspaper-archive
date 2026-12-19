@@ -171,6 +171,29 @@ describe('Cloudflare Worker archive SSR & SEO routes', () => {
     assert.equal(res.status, 301);
   });
 
+  it('enforces both bounds across article, edition, catalog, search and sitemap routes', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-17T12:00:00Z') });
+    const env = createEnv(await createMockD1());
+    const get = (path) => worker.fetch(new Request('https://bainian.today' + path), env);
+    for (const settings of [
+      { PUBLIC_SINCE_DATE: '1926-11-29', PUBLIC_UNTIL_TODAY_100: 'true' },
+      { PUBLIC_SINCE_DATE: '1926-12-19', PUBLIC_UNTIL_TODAY_100: 'off' },
+    ]) {
+      Object.assign(env, settings);
+      for (const path of ['/article/art_test_001/', '/day/1926-12-18/dagongbao/2/', '/api/catalog/day/1926-12-18']) {
+        assert.equal((await get(path)).status, 404);
+      }
+      for (const path of ['/search?q=奉军', '/search?paper=大公报', '/sitemap-pages.xml', '/sitemap-articles-1.xml']) {
+        const res = await get(path);
+        assert.equal(res.status, 200);
+        assert.doesNotMatch(await res.text(), /1926-12-18|奉军备战河南/);
+      }
+    }
+    env.PUBLIC_SINCE_DATE = '1926-12-18';
+    assert.equal((await get('/article/art_test_001/')).status, 301);
+    assert.equal((await get('/api/catalog/day/1926-12-18')).status, 200);
+  });
+
   it('matches traditional queries and ranks title > summary > entities > OCR', async () => {
     const db = await createMockD1();
     const env = createEnv(db);

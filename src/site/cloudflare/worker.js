@@ -1,3 +1,4 @@
+import { publicWindow } from '../../shared/editorial/public-window.js';
 import { handleArchiveRequest, renderArchiveUnavailableResponse } from './archive-routes.js';
 
 const CANONICAL_ORIGIN = 'https://bainian.today';
@@ -50,7 +51,10 @@ export default {
     // 3. 动态档案库 SSR 与回退 Sitemap（带 Cloudflare Edge Cache + 异常 503 降级）
     if (env?.ARCHIVE_DB) {
       const cache = typeof caches !== 'undefined' ? caches.default : null;
-      const cacheKey = new Request(url.toString(), { method: 'GET' });
+      const dateWindow = publicWindow(env);
+      const cacheUrl = new URL(url);
+      cacheUrl.searchParams.set('__window', `${dateWindow.since}..${dateWindow.until}`);
+      const cacheKey = new Request(cacheUrl, { method: 'GET' });
       if (cache && request.method === 'GET') {
         const cached = await cache.match(cacheKey);
         if (cached) return cached;
@@ -58,7 +62,7 @@ export default {
 
       let archiveResp = null;
       try {
-        archiveResp = await handleArchiveRequest(request, env);
+        archiveResp = await handleArchiveRequest(request, env, dateWindow);
       } catch (err) {
         console.error('[archive-worker] D1 request failed:', url.pathname, err?.message || err);
         return renderArchiveUnavailableResponse(request, err);

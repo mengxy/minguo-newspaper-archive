@@ -1,5 +1,8 @@
 import 'dotenv/config';
+import { checkRedlinePolicy, sitePolicy } from '../../shared/editorial/redline-check.js';
+import { publicCalendar, publicWindow } from '../../shared/editorial/public-window.js';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
@@ -9,9 +12,9 @@ import {
   buildArticleShortId,
   buildArticleTitleSlug,
   resolvePaperSlug,
-  resolvePublicDateWindow,
 } from './d1-sync.js';
 import {
+  dayFallbackBody,
   getArchivePapers,
   getDefaultCacheDir,
   loadPublicArchive,
@@ -191,7 +194,7 @@ function escapeXml(text) {
  * 1. /search-meta.json（检索页统计、报纸选项、高频实体，避免 Worker 每次访问 /search 扫全表）
  * 2. /sitemap.xml 与 /sitemap-articles-*.xml（静态 Sitemap，零 D1 行读取）
  */
-async function exportStaticArchiveMetaAndSitemaps(distDir, { siteUrl }) {
+async function exportStaticArchiveMetaAndSitemaps(distDir, { siteUrl, since, until }) {
   const dbPath = getArchiveDbPath();
   try {
     await fs.access(dbPath);
@@ -199,7 +202,6 @@ async function exportStaticArchiveMetaAndSitemaps(distDir, { siteUrl }) {
     return null;
   }
 
-  const { since, until } = resolvePublicDateWindow();
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const statsRow = db
@@ -341,6 +343,49 @@ async function inspectDistBundle(dirPath) {
   return { fileCount, totalBytes, maxFileBytes, maxFileRel };
 }
 
+function publicDayFields(day) {
+  const fields = {
+    event: day.event,
+    headline: day.headline,
+    excerpt: day.excerpt,
+    context: day.context_markdown,
+    body: day.has_digest ? day.digest_body_markdown : dayFallbackBody(day),
+  };
+  for (const [i, title] of (day.candidate_titles ?? []).entries()) fields[`candidate_titles[${i}]`] = title;
+  for (const [i, item] of (day.news_items ?? []).entries()) {
+    fields[`news_items[${i}].title`] = item.title;
+    fields[`news_items[${i}].summary`] = item.summary;
+  }
+  return fields;
+}
+
+export function validatePublicArchive(days, { since, until }, dbPath = getArchiveDbPath()) {
+  const errors = [];
+  const warnings = [];
+  function check(location, fields) {
+    const result = checkRedlinePolicy(sitePolicy, fields);
+    for (const error of result.errors) errors.push(`${location} ${error}`);
+    for (const warning of result.warnings) warnings.push(`${location} ${warning}`);
+  }
+  for (const day of days) check(day.date, publicDayFields(day));
+
+  // D1 与文章 Sitemap 还会公开没有日报的编目。只检查编辑文案，保留 OCR 原文。
+  if (existsSync(dbPath)) {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const articles = db.prepare(`SELECT paper_date, article_id, title, summary
+        FROM articles WHERE paper_date BETWEEN ? AND ?`);
+      for (const row of articles.iterate(since, until)) {
+        check(`${row.paper_date}/${row.article_id}`, { title: row.title, summary: row.summary });
+      }
+    } finally {
+      db.close();
+    }
+  }
+  if (warnings.length) logger.warn(`[site] ${warnings.length} 处待复核，最多列出 10 处：${warnings.slice(0, 10).join('；')}`);
+  if (errors.length) throw new Error(`[site] ${errors.length} 处红线错误：${errors.join('；')}`);
+}
+
 /**
  * 将整个外部公众版生成为纯静态站点 dist-public/（针对 Cloudflare Workers Static Assets 优化）
  */
@@ -359,7 +404,10 @@ export async function buildPublicStaticSite(options = {}) {
   const cacheDir = getDefaultCacheDir();
 
   logger.info(`正在构建外部公众版静态站点 (目标域名：${siteUrl}，WebP + Cloudflare 边缘缓存)...`);
-  const archive = await loadPublicArchive({ cacheDir, mediaUrlPrefix });
+  const calendar = publicCalendar();
+  const dateWindow = publicWindow(process.env, calendar);
+  const archive = await loadPublicArchive({ cacheDir, mediaUrlPrefix, calendar, dateWindow });
+  validatePublicArchive(archive.days, dateWindow);
 
   await fs.rm(distDir, { recursive: true, force: true });
   await ensureDir(distDir);
@@ -398,7 +446,7 @@ export async function buildPublicStaticSite(options = {}) {
   const coreSitemapXml = renderSitemapXml(archive, renderOpts);
   await fs.writeFile(path.join(distDir, 'sitemap.xml'), coreSitemapXml, 'utf-8');
   await fs.writeFile(path.join(distDir, 'sitemap-core.xml'), coreSitemapXml, 'utf-8');
-  const staticArchiveMeta = await exportStaticArchiveMetaAndSitemaps(distDir, { siteUrl });
+  const staticArchiveMeta = await exportStaticArchiveMetaAndSitemaps(distDir, { siteUrl, ...dateWindow });
   if (staticArchiveMeta) {
     logger.info(
       `已静态导出 search-meta.json 与 ${staticArchiveMeta.sitemapShards} 个文章 Sitemap 分片（共 ${staticArchiveMeta.totalArticles} 条，零 D1 行读取）`
@@ -414,6 +462,13 @@ export async function buildPublicStaticSite(options = {}) {
   const assetsDir = path.resolve(process.cwd(), 'src', 'site', 'public', 'assets');
   for (const iconFile of ['logo.png', 'favicon.ico', 'favicon.svg', 'favicon-48x48.png', 'favicon-192x192.png', 'apple-touch-icon.png']) {
     await fs.copyFile(path.join(assetsDir, iconFile), path.join(distDir, iconFile));
+  }
+  const distAssetsDir = path.join(distDir, 'assets');
+  await ensureDir(distAssetsDir);
+  for (const entry of await fs.readdir(assetsDir)) {
+    if (entry.toLowerCase().endsWith('.png')) {
+      await fs.copyFile(path.join(assetsDir, entry), path.join(distAssetsDir, entry));
+    }
   }
 
   for (const [yr] of archive.years) {
@@ -513,7 +568,7 @@ export async function buildPublicStaticSite(options = {}) {
     )} / 高清阅览图 ${formatMb(archive.stats.optimizedViewBytesTotal)}`
   );
 
-  return { distDir, archive, bundle };
+  return { distDir, archive, bundle, dateWindow };
 }
 
 if (isDirectRun(import.meta.url)) {
